@@ -2,6 +2,7 @@ import { ATTRS, MAX_LEVEL, attrLabel, esc, rankLabel, signed, skillLabel, skillS
 import { previewStats, statsOf } from "../preview.mjs";
 import { slotLevel } from "../rules.mjs";
 import { toTop } from "../top-layer.mjs";
+import { wear } from "../look.mjs";
 
 /* Compare: the character as it is now next to its plans at any level, each column worked out by PF2e (preview.mjs); better than the first column is green, worse red. */
 
@@ -29,6 +30,7 @@ class CompareApp extends foundry.applications.api.ApplicationV2 {
   _replaceHTML(result, content) { content.innerHTML = result; }
 
   _onRender() {
+    wear(this.element);
     // opened from the builder: in front of it and of everything else (browser top layer)
     toTop(this.element);
     if (this._wired) return;

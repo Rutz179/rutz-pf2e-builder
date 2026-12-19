@@ -1,6 +1,7 @@
 /* DialogV2 with a safe size: never larger than the screen, content scrolls, buttons stay at the bottom (CSS .rpb-dlg in styles/builder.css), resizable. Same calls as DialogV2.wait / prompt / confirm.
    In front of everything (the builder window, the sidebar, other windows): lifted into the browser's top layer (top-layer.mjs). */
 import { toTop } from "../top-layer.mjs";
+import { wear } from "../look.mjs";
 
 const MARGIN = 8;
 
@@ -25,6 +26,7 @@ function open(method, config = {}) {
     render: (ev, dialog) => {
       try { render?.(ev, dialog); } finally {
         const d = dialog ?? ev?.target;
+        if (d?.element) wear(d.element);
         fit(d);
         try { if (d?.element) toTop(d.element); } catch { /* where Foundry put it */ }
       }

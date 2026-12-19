@@ -14,6 +14,7 @@ import { forgetQueryIndex, installChoiceHooks } from "./choices.mjs";
 import { syncActorClassSpells, withSpellLock } from "./class-spells.mjs";
 import { dropGranted } from "./innate.mjs";
 import { registerSettingsMenu } from "./settings-sections.mjs";
+import { followScheme, registerLookSettings, wear } from "./look.mjs";
 
 /* Rutz's PF2e Character Builder, entry point. Opens from the Actors sidebar, the character sheet's header, the Rutz PF2e HUD's bar or game.rutzBuilder.open(actor); a player without a character is offered it at login; a level-up posts a card with a button to apply the plan. */
 
@@ -60,6 +61,8 @@ function registerSettings() {
   game.settings.register(MID, "worldItems", { scope: "world", config: false, type: String, default: "all",
     onChange: () => { invalidateIndex(); refreshBuilders(); } });
   game.settings.register(MID, "translationNoticeSeen", { scope: "client", config: false, type: Boolean, default: false });
+  // — this computer's own: the builder's look (콘솔 · 서재) and tone
+  registerLookSettings();
   void L;
 }
 
@@ -235,6 +238,12 @@ Hooks.once("ready", () => {
   Hooks.on("preUpdateActor", onPreUpdateActor);
   Hooks.on("updateActor", onUpdateActor);
   Hooks.on("renderChatMessageHTML", wireCards);
+  // the module's chat cards in this viewer's look (tone "auto": the chat's own scheme)
+  Hooks.on("renderChatMessageHTML", (_m, html) => {
+    const root = html instanceof HTMLElement ? html : html?.[0];
+    for (const el of root?.querySelectorAll?.(".rpb-card-msg, .rpb-chat-card") ?? []) wear(el, { chat: true });
+  });
+  followScheme();
   // An open builder follows its character (ranks, level, out-of-build records; not its own plan saves).
   Hooks.on("updateActor", (actor, changed) => {
     const f = changed?.flags?.[MID] ?? {};

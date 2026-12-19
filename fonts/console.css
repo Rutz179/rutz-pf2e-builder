@@ -1,0 +1,8 @@
+/* 콘솔 (Console) look's font, loaded only while the look is in use (scripts/look.mjs).
+   RPB Console Sans = a subset of SUIT (Copyright (c) 2022 SUNN, SIL OFL 1.1, Reserved Font Name "SUIT"): a Modified Version, so renamed.
+   Characters: KS X 1001's 2,350 Hangul, Latin, punctuation; anything else falls back to the next font in the stack. Licence: console-sans/OFL.txt */
+@font-face { font-family: "RPB Console Sans"; src: url("console-sans/RPBConsoleSans-Regular.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Console Sans"; src: url("console-sans/RPBConsoleSans-Medium.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Console Sans"; src: url("console-sans/RPBConsoleSans-SemiBold.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Console Sans"; src: url("console-sans/RPBConsoleSans-Bold.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Console Sans"; src: url("console-sans/RPBConsoleSans-ExtraBold.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }

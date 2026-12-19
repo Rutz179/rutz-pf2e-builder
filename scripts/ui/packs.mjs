@@ -3,6 +3,7 @@ import { autoPackState, autoSpellState, invalidateIndex, isSpellPack, packRules,
 import { forgetQueryIndex } from "../choices.mjs";
 import { refreshBuilders } from "./builder.mjs";
 import { toTop } from "../top-layer.mjs";
+import { wear } from "../look.mjs";
 
 /*
  * "컴펜디움 고르기" (settings menu): every Item pack, ticked when the builder reads it. Default ticks: packs named for what the builder needs, minus companion modules, packs off in PF2e's compendium browser and system packs a translation mirrors; only differences are saved.
@@ -29,7 +30,7 @@ export class PackChooser extends foundry.applications.api.ApplicationV2 {
   };
 
   // opened from the settings: in front of everything (browser top layer)
-  _onRender(context, options) { super._onRender?.(context, options); toTop(this.element); }
+  _onRender(context, options) { super._onRender?.(context, options); wear(this.element); toTop(this.element); }
 
   async _renderHTML() {
     const all = game.packs.filter(p => p.documentName === "Item");

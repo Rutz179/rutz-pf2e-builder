@@ -1,0 +1,9 @@
+/* 서재 (Codex) look's fonts, loaded only while the look is in use (scripts/look.mjs).
+   Subsets of Noto Sans CJK KR and Noto Serif CJK KR (Adobe / Google, SIL OFL 1.1, Reserved Font Name "Source").
+   Characters: KS X 1001's 2,350 Hangul, Latin, punctuation; anything else falls back to the next font in the stack. Licences: */OFL.txt */
+@font-face { font-family: "RPB Noto Sans KR"; src: url("noto-sans-kr/noto-sans-kr-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Noto Sans KR"; src: url("noto-sans-kr/noto-sans-kr-500.woff2") format("woff2"); font-weight: 500; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Noto Sans KR"; src: url("noto-sans-kr/noto-sans-kr-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Noto Serif KR"; src: url("noto-serif-kr/noto-serif-kr-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Noto Serif KR"; src: url("noto-serif-kr/noto-serif-kr-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+@font-face { font-family: "RPB Noto Serif KR"; src: url("noto-serif-kr/noto-serif-kr-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }

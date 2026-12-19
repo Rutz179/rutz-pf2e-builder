@@ -2,6 +2,7 @@ import { MID, enrich, esc, sluggify, sourceIdOf, t } from "../util.mjs";
 import { browserOff, mirroredSystemPack, originalName, norm } from "../data.mjs";
 import { castingForClass } from "../spells.mjs";
 import { rpbDialog } from "./dialog.mjs";
+import { wear } from "../look.mjs";
 
 /*
  * 사역마 빌더: the familiar's abilities with what each needs. PF2e keeps the ability count on the master (system.attributes.familiarAbilities) but the abilities are plain items whose conditions are only in their text.
@@ -182,6 +183,11 @@ export class FamiliarBuilder extends foundry.applications.api.ApplicationV2 {
         </section>
         <section class="rpb-detail">${this.ui.detail ? `<div class="rpb-fam-detail" data-uuid="${esc(this.ui.detail)}"><p class="rpb-dim"><i class="fa-solid fa-spinner fa-spin"></i></p></div>` : `<p class="rpb-dim">${t("Fam.PickHint")}</p>`}</section>
       </div></div>`;
+  }
+
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    wear(this.element);
   }
 
   _replaceHTML(result, content) {

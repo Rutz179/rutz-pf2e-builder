@@ -27,7 +27,27 @@
       "Levels": "레벨별 계획",
       "Next": "다음: {step}",
       "Summary": "요약으로",
-      "BackLevel": "Lv {level}로 돌아가기"
+      "BackLevel": "Lv {level}로 돌아가기",
+      "Build": "빌드",
+      "Contents": "차례",
+      "Kind": {
+        "ancestry": "선조",
+        "class": "클래스",
+        "class2": "클래스2",
+        "archetype": "아키타입",
+        "skill": "기술",
+        "general": "일반",
+        "inc": "상승",
+        "boost": "능력치"
+      },
+      "Glyph": {
+        "ancestry": "선",
+        "class": "클",
+        "class2": "클2",
+        "archetype": "아",
+        "skill": "기",
+        "general": "일"
+      }
     },
     "Plan": {
       "SheetHint": "지금 시트에 이어 앞으로의 레벨을 계획합니다.",
@@ -62,7 +82,8 @@
     },
     "Top": {
       "PreviewHint": "이 레벨 기준으로 능력치·기술·통계를 미리 봅니다",
-      "Compare": "비교"
+      "Compare": "비교",
+      "Preview": "미리보기"
     },
     "List": {
       "Search": "이름으로 찾기 (한글·영문)",
@@ -207,7 +228,10 @@
       "DetailHint": "피트나 특성을 누르면 설명이 여기 나옵니다.",
       "BoostGradual": "능력치 상승 — 점진 ({n}/1)",
       "BoostTakenAt": "Lv {level}에 이미 올림(같은 네 레벨 묶음)",
-      "BoostGradualHint": "Lv {from}–{to}에 하나씩, 매번 다른 능력치."
+      "BoostGradualHint": "Lv {from}–{to}에 하나씩, 매번 다른 능력치.",
+      "SubPlan": "시트 Lv {level} → 계획",
+      "IntShort": "추가 훈련 기술",
+      "BoostsLeft": "능력치 상승 {n}개 남음"
     },
     "Group": {
       "ancestry": "선조 피트",
@@ -285,7 +309,8 @@
       "ChoiceAsk": "그 밖에 {n}가지는 시트에 적용할 때 PF2e가 물어봅니다.",
       "ToChat": "채팅으로",
       "ToChatHint": "이 항목을 채팅에 카드로 올립니다.",
-      "ToChatWho": "{name}의 빌드"
+      "ToChatWho": "{name}의 빌드",
+      "Kicker": "{group} · Lv {level} 슬롯"
     },
     "Stat": {
       "Level": "레벨",
@@ -374,12 +399,14 @@
         "Lists": "목록에 보일 것",
         "Plans": "계획·레벨업",
         "Spells": "주문 · 테이블 규칙(슬롯)",
-        "Data": "컴펜디움·번역"
+        "Data": "컴펜디움·번역",
+        "Look": "이 컴퓨터의 빌더 모양"
       },
       "Tab": {
         "players": "플레이어",
         "build": "빌드",
-        "data": "자료"
+        "data": "자료",
+        "look": "모양"
       },
       "Window": "빌더 설정",
       "Menu": "빌더 설정",
@@ -677,6 +704,26 @@
     "Dual": {
       "HintFirst": "듀얼 클래스: 첫 클래스를 고른 뒤 옆 탭에서 두 번째를 고르세요.",
       "Hint": "두 클래스의 특성·피트를 모두 받고, HP·숙련은 높은 쪽을 씁니다."
+    },
+    "Keys": {
+      "Move": "이동",
+      "Choose": "선택",
+      "Find": "찾기",
+      "Back": "레벨로",
+      "Peek": "미리보기",
+      "NoList": "찾을 목록 없음"
+    },
+    "Look": {
+      "Menu": "모양·밝기",
+      "Name": "빌더 모양",
+      "Hint": "콘솔: 촘촘하고 키보드로 빠르게. 서재: 책처럼 읽기 좋게.",
+      "console": "콘솔",
+      "codex": "서재",
+      "Tone": "밝기",
+      "ToneHint": "자동은 Foundry의 밝은/어두운 설정을 따릅니다.",
+      "auto": "자동",
+      "light": "밝게",
+      "dark": "어둡게"
     }
   }
 }

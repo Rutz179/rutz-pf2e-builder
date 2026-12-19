@@ -1,9 +1,10 @@
 import { MID, esc, t } from "./util.mjs";
 import { PackChooser } from "./ui/packs.mjs";
+import { wear } from "./look.mjs";
 
 /*
- * The builder's settings window. Foundry's list holds one button (registerMenu "config"); every setting is config: false and lives here in three tabs, with a heading over each group; "menu:packs" is a row opening the compendium chooser.
- * A change saves at once through game.settings.set; players see only client-scope settings (none yet, so the button is GM only).
+ * The builder's settings window. Foundry's list holds one button (registerMenu "config"); every setting is config: false and lives here in four tabs (the last, "look", is each computer's own), with a heading over each group; "menu:packs" is a row opening the compendium chooser.
+ * A change saves at once through game.settings.set; players see only client-scope settings (the "look" tab: the builder's look and tone on their computer).
  */
 
 /** [tab, [[section, [keys]]]] — every named setting is in exactly one row (or on INTERNAL). */
@@ -19,6 +20,9 @@ export const LAYOUT = [
   ]],
   ["data", [
     ["Data", ["menu:packs", "translationModule", "translationUrl"]]
+  ]],
+  ["look", [
+    ["Look", ["look", "tone"]]
   ]]
 ];
 
@@ -144,6 +148,11 @@ export class BuilderSettings extends foundry.applications.api.ApplicationV2 {
     this.tab = "players";
   }
 
+  _onRender(context, options) {
+    super._onRender?.(context, options);
+    wear(this.element);
+  }
+
   async _renderHTML() {
     const tabs = settingsView();
     if (!tabs.some(x => x.id === this.tab)) this.tab = tabs[0]?.id ?? "players";
@@ -176,6 +185,15 @@ export class BuilderSettings extends foundry.applications.api.ApplicationV2 {
       if (el.type === "number" && v !== undefined && String(v) !== el.value) el.value = v;
     });
   }
+}
+
+/** The settings window on its "look" tab (the builder window's header menu opens it). */
+export function openLookSettings() {
+  const win = new BuilderSettings();
+  win.tab = "look";
+  win.render({ force: true });
+  try { win.bringToFront?.(); } catch (_) { /* nothing to do */ }
+  return win;
 }
 
 /** The one entry in Foundry's list. Players may open it only when a setting of their own computer has a row. */

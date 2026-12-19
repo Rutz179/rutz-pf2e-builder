@@ -27,7 +27,27 @@
       "Levels": "Level plan",
       "Next": "Next: {step}",
       "Summary": "To summary",
-      "BackLevel": "Back to level {level}"
+      "BackLevel": "Back to level {level}",
+      "Build": "Build",
+      "Contents": "Contents",
+      "Kind": {
+        "ancestry": "ancestry",
+        "class": "class",
+        "class2": "class 2",
+        "archetype": "archetype",
+        "skill": "skill",
+        "general": "general",
+        "inc": "+skill",
+        "boost": "boosts"
+      },
+      "Glyph": {
+        "ancestry": "A",
+        "class": "C",
+        "class2": "C2",
+        "archetype": "Ar",
+        "skill": "S",
+        "general": "G"
+      }
     },
     "Plan": {
       "SheetHint": "Plans the levels ahead from the sheet as it is now.",
@@ -62,7 +82,8 @@
     },
     "Top": {
       "PreviewHint": "Preview attributes, skills and statistics at this level",
-      "Compare": "Compare"
+      "Compare": "Compare",
+      "Preview": "Preview"
     },
     "List": {
       "Search": "Search by name",
@@ -207,7 +228,10 @@
       "DetailHint": "Click a feat or feature to read it here.",
       "BoostGradual": "Attribute boost — gradual ({n}/1)",
       "BoostTakenAt": "Already boosted at level {level} (same group of four levels)",
-      "BoostGradualHint": "One per level from {from} to {to}, a different attribute each time."
+      "BoostGradualHint": "One per level from {from} to {to}, a different attribute each time.",
+      "SubPlan": "Sheet Lv {level} → plan",
+      "IntShort": "Extra trained skill",
+      "BoostsLeft": "{n} boost(s) left"
     },
     "Group": {
       "ancestry": "Ancestry feat",
@@ -285,7 +309,8 @@
       "ChoiceAsk": "PF2e will ask {n} more choice(s) when applying to the sheet.",
       "ToChat": "To chat",
       "ToChatHint": "Post this to chat as a card.",
-      "ToChatWho": "{name}'s build"
+      "ToChatWho": "{name}'s build",
+      "Kicker": "{group} · Lv {level} slot"
     },
     "Stat": {
       "Level": "Level",
@@ -374,12 +399,14 @@
         "Lists": "What the lists show",
         "Plans": "Plans & level-up",
         "Spells": "Spells & table rules (slots)",
-        "Data": "Compendiums & translation"
+        "Data": "Compendiums & translation",
+        "Look": "The builder on this computer"
       },
       "Tab": {
         "players": "Players",
         "build": "Building",
-        "data": "Data"
+        "data": "Data",
+        "look": "Look"
       },
       "Window": "Builder settings",
       "Menu": "Builder settings",
@@ -677,6 +704,26 @@
     "Dual": {
       "HintFirst": "Dual class: pick the first class, then the second in the next tab.",
       "Hint": "Both classes' features and feats; HP and proficiencies use the better one."
+    },
+    "Keys": {
+      "Move": "move",
+      "Choose": "choose",
+      "Find": "search",
+      "Back": "to the level",
+      "Peek": "show",
+      "NoList": "No list to search"
+    },
+    "Look": {
+      "Menu": "Look & tone",
+      "Name": "Builder look",
+      "Hint": "Console: dense, quick with the keyboard. Codex: easy reading, like a book.",
+      "console": "Console",
+      "codex": "Codex",
+      "Tone": "Tone",
+      "ToneHint": "Auto follows Foundry's light/dark setting.",
+      "auto": "Auto",
+      "light": "Light",
+      "dark": "Dark"
     }
   }
 }
