@@ -3,18 +3,19 @@ import { installCalmTooltips } from "./tips.mjs";
 import { loadIndex, invalidateIndex, worldItemChanged } from "./data.mjs";
 import { activePlanId, plansOf, refreshSheetPlan } from "./plan.mjs";
 import { pendingUpTo } from "./apply.mjs";
-import { canCreateMore, initSocket } from "./create.mjs";
+import { canCreateMore, charactersFor, initSocket } from "./create.mjs";
 import { maybeRecommend } from "./translation.mjs";
 import { actorChanged, openBuilder, refreshBuilders } from "./ui/builder.mjs";
 import { installExtraSkills } from "./extra-skills.mjs";
 import { rpbDialog } from "./ui/dialog.mjs";
 import { openCompare } from "./ui/compare.mjs";
 import { openFamiliar } from "./ui/familiar.mjs";
+import { pickCharacter } from "./ui/characters.mjs";
 import { forgetQueryIndex, installChoiceHooks } from "./choices.mjs";
 import { syncActorClassSpells, withSpellLock } from "./class-spells.mjs";
 import { dropGranted } from "./innate.mjs";
 import { registerSettingsMenu } from "./settings-sections.mjs";
-import { followScheme, registerLookSettings, wear } from "./look.mjs";
+import { followScheme, refreshLooks, wear } from "./look.mjs";
 
 /* Rutz's PF2e Character Builder, entry point. Opens from the Actors sidebar, the character sheet's header, the Rutz PF2e HUD's bar or game.rutzBuilder.open(actor); a player without a character is offered it at login; a level-up posts a card with a button to apply the plan. */
 
@@ -61,8 +62,9 @@ function registerSettings() {
   game.settings.register(MID, "worldItems", { scope: "world", config: false, type: String, default: "all",
     onChange: () => { invalidateIndex(); refreshBuilders(); } });
   game.settings.register(MID, "translationNoticeSeen", { scope: "client", config: false, type: Boolean, default: false });
-  // — this computer's own: the builder's look (콘솔 · 서재) and tone
-  registerLookSettings();
+  game.settings.register(MID, "books", { scope: "client", config: false, type: Object, default: {} });   // the background list's book filter (books.mjs)
+  game.settings.register(MID, "theme", { scope: "client", config: false, type: String, default: "", onChange: () => refreshLooks() });   // the palette button (ui/theme-menu.mjs)
+  // (20261219: the look and tone settings of 12-14 are gone; look.mjs themeNow() still starts from what a computer kept of them)
   void L;
 }
 
@@ -82,15 +84,24 @@ function directoryButton(app, html) {
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "rpb-dir";
-  const mine = targetFor();
-  const making = !mine && canCreateMore();
+  const making = !targetFor() && canCreateMore() && (game.user.isGM || !charactersFor().length);
   btn.innerHTML = `<i class="fa-solid fa-compass-drafting"></i> ${esc(making ? t("Dir.Create") : t("Dir.Builder"))}`;
   btn.addEventListener("click", ev => {
     ev.preventDefault();
-    if (game.user.isGM && !targetFor()) return openBuilder(null);
-    openBuilder(targetFor() ?? null);
+    openFromDirectory();
   });
   placeDirButton(header, btn, 1);
+}
+
+/** The Actors list's button: the selected token's or the assigned character; else, with more than one way to go (several characters, or one and room for another), ask which. */
+async function openFromDirectory() {
+  const mine = targetFor();
+  if (mine || game.user.isGM) return openBuilder(mine);
+  const list = charactersFor();
+  if (!list.length) return openBuilder(null);
+  if (list.length === 1 && !canCreateMore()) return openBuilder(list[0]);
+  const pick = await pickCharacter();
+  if (pick) openBuilder(pick === "new" ? null : pick);
 }
 
 /** Rutz modules' buttons over the Actors list share one row (two side by side, one alone full width); each module adds the same row, so load order doesn't matter. */
@@ -197,7 +208,7 @@ function wireCards(message, html) {
 /* ---------------- first login ---------------- */
 
 function offerToNewPlayer() {
-  if (game.user.isGM || game.user.character || !setting("promptNewPlayers", true) || !canCreateMore()) return;
+  if (game.user.isGM || game.user.character || charactersFor().length || !setting("promptNewPlayers", true) || !canCreateMore()) return;
   setTimeout(async () => {
     const ok = await rpbDialog.confirm({
       window: { title: t("Welcome.Title"), icon: "fa-solid fa-compass-drafting" },
@@ -238,7 +249,7 @@ Hooks.once("ready", () => {
   Hooks.on("preUpdateActor", onPreUpdateActor);
   Hooks.on("updateActor", onUpdateActor);
   Hooks.on("renderChatMessageHTML", wireCards);
-  // the module's chat cards in this viewer's look (tone "auto": the chat's own scheme)
+  // the module's chat cards in the builder's face (the chat keeps its own colours)
   Hooks.on("renderChatMessageHTML", (_m, html) => {
     const root = html instanceof HTMLElement ? html : html?.[0];
     for (const el of root?.querySelectorAll?.(".rpb-card-msg, .rpb-chat-card") ?? []) wear(el, { chat: true });
@@ -249,7 +260,7 @@ Hooks.once("ready", () => {
     const f = changed?.flags?.[MID] ?? {};
     if (changed?.system?.skills || changed?.system?.details?.level || changed?.system?.build || "extraSkills" in f) actorChanged(actor);
   });
-  const itemChanged = item => { if (item.actor?.type === "character" && ["feat", "heritage", "background", "class", "deity"].includes(item.type)) actorChanged(item.actor); };
+  const itemChanged = item => { if (item.actor?.type === "character" && ["feat", "ancestry", "heritage", "background", "class", "deity"].includes(item.type)) actorChanged(item.actor); };
   Hooks.on("createItem", itemChanged);
   Hooks.on("deleteItem", itemChanged);
   // Homebrew made or edited in the world's Items tab: the lists read it again (once per burst of edits).

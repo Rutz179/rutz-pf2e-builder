@@ -28,26 +28,7 @@
       "Next": "다음: {step}",
       "Summary": "요약으로",
       "BackLevel": "Lv {level}로 돌아가기",
-      "Build": "빌드",
-      "Contents": "차례",
-      "Kind": {
-        "ancestry": "선조",
-        "class": "클래스",
-        "class2": "클래스2",
-        "archetype": "아키타입",
-        "skill": "기술",
-        "general": "일반",
-        "inc": "상승",
-        "boost": "능력치"
-      },
-      "Glyph": {
-        "ancestry": "선",
-        "class": "클",
-        "class2": "클2",
-        "archetype": "아",
-        "skill": "기",
-        "general": "일"
-      }
+      "Build": "빌드"
     },
     "Plan": {
       "SheetHint": "지금 시트에 이어 앞으로의 레벨을 계획합니다.",
@@ -78,7 +59,9 @@
       "RebuildKeep": "장비·돈·효과·상태·HP는 그대로. 되돌릴 수 없으니 먼저 복제해 두세요.",
       "RebuildDone": "{name} — 다시 짰습니다 ({n}건). 이제 시트를 따라갑니다.",
       "ConvertAsk": "'{name}'을(를) 지금 시트에 이어 붙일까요? 앞으로의 레벨에 고른 것만 남습니다.",
-      "Converted": "'{name}' — 이제 시트에 이어지는 계획입니다."
+      "Converted": "'{name}' — 이제 시트에 이어지는 계획입니다.",
+      "Fill": "Lv {level} 캐릭터로 만들기",
+      "FillHint": "이 빈 시트에 빌드를 채웁니다."
     },
     "Top": {
       "PreviewHint": "이 레벨 기준으로 능력치·기술·통계를 미리 봅니다",
@@ -105,6 +88,19 @@
         "any": "결점: 상관없음",
         "none": "결점 없는 것만",
         "has": "결점 있는 것만"
+      },
+      "Books": "출처",
+      "BooksHint": "어느 책의 배경을 보일지. 이 컴퓨터에 기억됩니다.",
+      "BooksHidden": "출처로 숨김 {n}개",
+      "Book": {
+        "book": "룰북·기타",
+        "lost": "로스트 오멘",
+        "society": "소사이어티"
+      },
+      "Ap": {
+        "all": "AP·모험: 모두",
+        "none": "AP·모험: 숨기기",
+        "one": "하나만 보기"
       }
     },
     "Feat": {
@@ -264,7 +260,7 @@
       "Notes": "메모",
       "Create": "캐릭터 만들기",
       "CreateHint": "Lv {level} 캐릭터로 만듭니다. 나머지는 레벨업 때 적용합니다.",
-      "CreateNeed": "선조·유산·배경·클래스, 핵심 능력치, Lv1 상승 4개, Lv1 기술을 먼저 골라 주세요.",
+      "CreateNeed": "선조·유산·배경·클래스, 핵심 능력치, Lv1 상승 4개, Lv1 기술과 피트를 먼저 골라 주세요.",
       "ApplyCurrent": "Lv {level}까지 빠진 것 적용",
       "Stats": "Lv {level} 미리보기",
       "Computing": "PF2e로 계산하는 중…",
@@ -365,7 +361,8 @@
         "Clear": "지금 빌드 걷어내는 중…",
         "class2": "두 번째 클래스…"
       },
-      "Replaced": "교체: {old} 지움"
+      "Replaced": "교체: {old} 지움",
+      "Removed": "{name} 뺌"
     },
     "Card": {
       "Title": "{name} — Lv {level}!",
@@ -399,14 +396,12 @@
         "Lists": "목록에 보일 것",
         "Plans": "계획·레벨업",
         "Spells": "주문 · 테이블 규칙(슬롯)",
-        "Data": "컴펜디움·번역",
-        "Look": "이 컴퓨터의 빌더 모양"
+        "Data": "컴펜디움·번역"
       },
       "Tab": {
         "players": "플레이어",
         "build": "빌드",
-        "data": "자료",
-        "look": "모양"
+        "data": "자료"
       },
       "Window": "빌더 설정",
       "Menu": "빌더 설정",
@@ -457,7 +452,7 @@
       "AutoClassSpells": "클래스 주문 자동 추가",
       "AutoClassSpellsHint": "시트에서 얻은 피트·특성·유산의 주문을 넣고, 항목을 빼면 함께 뺍니다.",
       "AllowRebuild": "플레이어가 빌더로 캐릭터 다시 짜기",
-      "AllowRebuildHint": "끄면 처음부터 짠 빌드로 다시 짜기는 GM만 할 수 있습니다.",
+      "AllowRebuildHint": "끄면 처음부터 다시 짜기와 선조·배경·클래스 교체는 GM만 할 수 있습니다.",
       "SlotClassBonus": "테이블 규칙: 클래스 주문 슬롯 추가",
       "SlotClassBonusHint": "슬롯이 있는 랭크마다 이만큼 더 줍니다. 0 = 규칙대로.",
       "SlotArchetype": "테이블 규칙: 아키타입 주문 슬롯",
@@ -713,17 +708,37 @@
       "Peek": "미리보기",
       "NoList": "찾을 목록 없음"
     },
-    "Look": {
-      "Menu": "모양·밝기",
-      "Name": "빌더 모양",
-      "Hint": "콘솔: 촘촘하고 키보드로 빠르게. 서재: 책처럼 읽기 좋게.",
+    "Who": {
+      "Title": "어떤 캐릭터를 열까요?",
+      "Main": "내 캐릭터",
+      "Blank": "빈 시트 — 아직 만들지 않음",
+      "New": "새 캐릭터 만들기",
+      "Draft": "만들던 것 이어서",
+      "Switch": "다른 캐릭터",
+      "Close": "닫기"
+    },
+    "Theme": {
+      "Name": "테마",
       "console": "콘솔",
       "codex": "서재",
-      "Tone": "밝기",
-      "ToneHint": "자동은 Foundry의 밝은/어두운 설정을 따릅니다.",
-      "auto": "자동",
-      "light": "밝게",
-      "dark": "어둡게"
+      "classic": "클래식",
+      "Dark": "어둡게",
+      "Light": "밝게"
+    },
+    "Edit": {
+      "Count": "시트와 다른 선택 {n}개",
+      "Drop": "시트대로 되돌리기",
+      "Apply": "시트에 적용",
+      "Hint": "지금 시트의 선택입니다. 바꾼 것은 위의 '시트에 적용'을 눌러야 들어갑니다.",
+      "GmOnly": "만든 캐릭터의 선조·배경·클래스를 바꾸는 것은 GM이 막아 두었습니다.",
+      "SkillHint": "지금 시트의 숙련도입니다. − +로 바꾸고 '시트에 적용'을 누르세요.",
+      "RankNow": "지금 시트",
+      "SkillsThere": "시트에는 레벨별 기록이 없습니다. 숙련도는 여기서 바꿉니다:",
+      "OnSheet": "시트에 있는 레벨",
+      "Other": "{name} (선택 변경)",
+      "None": "없음",
+      "ClassKeeps": "이전 클래스의 피트와 주문은 남습니다. 레벨별 계획과 시트에서 정리하세요.",
+      "Body": "시트에 다음을 반영합니다. 화살표가 있는 것은 시트에서 교체됩니다."
     }
   }
 }

@@ -252,9 +252,10 @@ export function levelOneSources(plan, idx, { actor = null, level = 1 } = {}) {
   let overlap = 0;
   for (const s of bg?.trained?.value ?? []) if (add(s, t("SkillSrc.Background", { name: bg.name }))) overlap++;
   // the deity's divine skill (cleric, champion); already trained: another of the player's choice
+  const sheetDeity = plan.edits?.includes("deity") ? null : actor?.deity;
   const deityClass = [cls, cls2].some(c => DEITY_SKILL_CLASSES.has(c?.slug ?? slugOf(c)));
-  const deityName = actor?.deity?.name ?? entryOf(idx, plan.deity)?.name ?? plan.deity?.name ?? "";
-  const deitySkills = asList(actor?.deity?.system?.skill ?? entryOf(idx, plan.deity)?.deitySkills).filter(s => skillSlugs().includes(s));
+  const deityName = sheetDeity?.name ?? entryOf(idx, plan.deity)?.name ?? plan.deity?.name ?? "";
+  const deitySkills = asList(sheetDeity?.system?.skill ?? entryOf(idx, plan.deity)?.deitySkills).filter(s => skillSlugs().includes(s));
   let deityOpen = 0;
   if (deityClass && deitySkills.length) {
     const label = t("SkillSrc.Deity", { name: deityName });
@@ -265,7 +266,7 @@ export function levelOneSources(plan, idx, { actor = null, level = 1 } = {}) {
       const onSheet = deitySkills.find(s => (plan.sheet?.ranks?.[s] ?? 0) >= 1 && !fixed.has(s));
       if (onSheet) add(onSheet, label); else if (!free) overlap++; else deityOpen++;
     }
-  } else if (deityClass && (actor?.deity || plan.deity)) deityOpen++;
+  } else if (deityClass && (sheetDeity || plan.deity)) deityOpen++;
   // items' own rules (sheet characters) or the builder's answered choices (plans): heritage, feats, features
   const ranks = { more: 0, list: [] };
   const coveredItems = new Set();
@@ -369,7 +370,7 @@ export function sheetLacks(plan, idx) {
 }
 
 /**
- * A sheet plan's skill picks for levels the sheet already has (an unlocked level, or one reached on the sheet before its choices were applied from here).
+ * A sheet plan's skill picks for levels the sheet already has (a level gone back to, or one reached on the sheet before its choices were applied from here).
  * The sheet doesn't say which level a rank came from, so they go on only as far as the sheet is short of what its level gives. → { ranks, skipped: [{ level, skill }] } (skipped: would add a rank, but the sheet is not short)
  */
 function sheetCatchUp(plan, level, idx) {

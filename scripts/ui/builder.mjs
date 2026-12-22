@@ -1,25 +1,29 @@
 import { ATTRS, MAX_LEVEL, MID, attrLabel, debounce, enrich, esc, glyph, rankLabel, rarityLabel, setting, signed, skillLabel, skillSlugs, t, traitLabel } from "../util.mjs";
+import { BOOK_KINDS, apLines, bookFilter, bookShown } from "../books.mjs";
 import { cachedIndex, getDoc, hasDoc, loadIndex, loadSpells, norm, refOf } from "../data.mjs";
 import { TRADITIONS, casterClassOf, casterDefaults, castingSummary, hasTable, isCantripRef, kindLabel, learnCount, learnText, maxSpellRank, plannedUuids, spellSlotsAt, slotsText, spellsAt, tableSlotsAt, traditionLabel } from "../spells.mjs";
 import { planSpells } from "../class-spells.mjs";
 import {
   BOOST_LEVELS, ancestryBoostSlots, ancestryFlaws, attributes, backgroundBoostSlots, boostDone, boostGroupAt, boostIndexAt, boostList,
   context, entryOf, featsForSlot, gradualBoosts,
-  intBonusLevels, keyAttribute, keyAttribute2, keyOptions, subclassPicks, levelOneSkills, maxRankAt, openItems, planProgression, prereqState, rarityAllowed, variantAllowed, secondClass, skillAudit, skillRanks, slotLevel, slotsAt
+  intBonusLevels, keyAttribute, keyAttribute2, keyOptions, subclassPicks, levelOneSkills, maxRankAt, openItems, planProgression, prereqState, rarityAllowed, variantAllowed, secondClass, sheetLacks, skillAudit, skillRanks, slotLevel, slotsAt
 } from "../rules.mjs";
 import { dualActive } from "../dualclass.mjs";
-import { activePlanId, clearDraft, clonePlan, draftOf, extraSkillsOf, lockedAt, maxPlans, newPlan, planFromActor, plansOf, picksOf, refreshSheetPlan, saveDraft, savePlans, setPick } from "../plan.mjs";
+import { activePlanId, clearDraft, clonePlan, draftOf, dropEdits, extraSkillsOf, maxPlans, newPlan, normalizePlan, planFromActor, plansOf, picksOf, refreshSheetPlan, saveDraft, savePlans, setPick } from "../plan.mjs";
 import { questionHolders, questionsOf } from "../choices.mjs";
 import { previewStats } from "../preview.mjs";
 import { applyCreation, applyRebuild, applyUpTo, pendingUpTo, rebuildLoss } from "../apply.mjs";
-import { canCreateMore, canUpload, requestActor, uploadImage } from "../create.mjs";
+import { editCount, edited, isFeatKey, noteEdits, partsNow } from "../edits.mjs";
+import { blankSheet, canCreateMore, canUpload, charactersFor, requestActor, uploadImage } from "../create.mjs";
+import { pickCharacter } from "./characters.mjs";
+import { addThemeButton } from "./theme-menu.mjs";
 import { openCompare } from "./compare.mjs";
 import { rpbDialog } from "./dialog.mjs";
 import { deityAlignment } from "../deity-alignment.mjs";
 import { editHomebrewCasting, homebrewBoxHtml } from "./casting.mjs";
 import { addExtraSkills, extraDialog, extraLine, removeExtraSkill } from "../extra-skills.mjs";
-import { lookNow, splitName, wear } from "../look.mjs";
-import { installConsoleKeys } from "../keys.mjs";
+import { splitName, wear } from "../look.mjs";
+import { installKeys } from "../keys.mjs";
 
 /*
  * The builder window. Left: steps (요약 · 선조 · 배경 · 클래스 · 능력치 · 기술 · Lv 1…20) with a done / open / fixed dot; top: plans (up to 5), preview level, compare; middle: the step.
@@ -29,16 +33,19 @@ import { installConsoleKeys } from "../keys.mjs";
 const STEPS = ["overview", "ancestry", "background", "class", "deity", "attributes", "skills", "spells"];
 const NEXT = { ancestry: "background", background: "class", class: "deity", deity: "attributes", attributes: "skills", skills: "spells", spells: "level-1" };
 const STEP_KEY = { ancestry: "AncestryOnly", heritage: "Heritage", background: "Background", class: "Class", class2: "Class2", deity: "Deity" };
-const GROUP_ICON = { ancestry: "fa-dna", class: "fa-shield-halved", class2: "fa-shield", archetype: "fa-masks-theater", skill: "fa-screwdriver-wrench", general: "fa-star" };
+// a feat slot's picture (the level plan, a level's page): the same in both places
+const GROUP_ICON = { ancestry: "fa-person", class: "fa-shield-halved", class2: "fa-shield", archetype: "fa-masks-theater", skill: "fa-graduation-cap", general: "fa-star" };
+const INC_ICON = "fa-arrow-trend-up";
+const BOOST_ICON = "fa-dumbbell";
 const RARITY = ["common", "uncommon", "rare", "unique"];
-const STEP_ICON = { overview: "fa-scroll", ancestry: "fa-dna", background: "fa-book-open", class: "fa-shield-halved", deity: "fa-sun", attributes: "fa-chart-simple", skills: "fa-list-check", spells: "fa-wand-sparkles" };
+const STEP_ICON = { overview: "fa-scroll", ancestry: "fa-person", background: "fa-book-open", class: "fa-shield-halved", deity: "fa-hands-praying", attributes: BOOST_ICON, skills: "fa-graduation-cap", spells: "fa-wand-sparkles" };
 
-/** A name as two lines the looks can set apart: the (translated) name, and the English one in brackets or the original. */
+/** A name in two parts: the (translated) name, and the English one in brackets or the original (quieter). */
 function nameHtml(name, original = "") {
   const { main, sub } = splitName(name, original);
   return `<span class="n-main">${esc(main)}</span>${sub ? ` <small class="n-sub">${esc(sub)}</small>` : ""}`;
 }
-/** Console key hints: <kbd> chips and a word. */
+/** Key hints: <kbd> chips and a word. */
 const kbd = (keys, word) => `<span>${keys.map(k => `<kbd>${esc(k)}</kbd>`).join("")} ${esc(word)}</span>`;
 
 function ownerOrDraft(actor) {
@@ -59,12 +66,14 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     position: { width: 1200, height: 800 }
   };
 
-  constructor({ actor = null } = {}) {
+  constructor({ actor = null, position = null } = {}) {
     super({
+      ...(position ? { position } : {}),
       id: actor ? `rpb-builder-${actor.id}` : "rpb-builder-new",
+      // the header's ⋮ menu: the builder's settings (a GM's)
       window: { title: actor ? t("Window.TitleFor", { name: actor.name }) : t("Window.TitleNew"),
-        controls: [{ icon: "fa-solid fa-palette", label: t("Look.Menu"), action: "rpbLook" }] },
-      actions: { rpbLook: () => import("../settings-sections.mjs").then(m => m.openLookSettings()) }
+        controls: game.user?.isGM ? [{ icon: "fa-solid fa-sliders", label: t("Settings.Window"), action: "rpbSettings" }] : [] },
+      actions: { rpbSettings: () => import("../settings-sections.mjs").then(m => m.openSettings()) }
     });
     this.actor = actor;
     this.idx = null;
@@ -102,8 +111,11 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     this.idx = await loadIndex();
     if (this.actor) {
       let plans = plansOf(this.actor).map(p => refreshSheetPlan(p, this.actor));
+      // an empty sheet (a GM's blank actor for a player): nothing to follow, so its plans are builds from scratch, put on it when ready
+      const blank = blankSheet(this.actor);
+      if (blank) plans = plans.map(p => (p.base === "sheet" ? normalizePlan({ ...p, base: "free", sheet: null, edits: [] }) : p));
       if (!plans.length) {
-        plans = [planFromActor(this.actor, t("Plan.MainName"))];
+        plans = [blank ? newPlan(t("Plan.MainName"), "free") : planFromActor(this.actor, t("Plan.MainName"))];
         if (this.actor.isOwner) await savePlans(this.actor, plans, plans[0].id);
       }
       this.plans = plans;
@@ -130,7 +142,9 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   mutate(fn, { rerender = true } = {}) {
     const plan = this.plan;
     if (!plan || !this.editable) return;
+    const before = this.actor ? partsNow(plan) : null;
     fn(plan);
+    if (before) noteEdits(plan, before, planFromActor(this.actor, plan.name));
     plan.updated = Date.now();
     this.saveSoon();
     if (rerender) this.render();
@@ -149,7 +163,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   _replaceHTML(result, content) {
     const keep = {};
     for (const sel of [".rpb-list", ".rpb-main", ".rpb-nav-steps", ".rpb-detail", ".rpb-level-main", ".rpb-pane", ".rpb-overview"]) keep[sel] = content.querySelector(sel)?.scrollTop ?? 0;
-    // focus was in the window (a click, a key): it stays in the window when its buttons are drawn again, so the Console keys keep working
+    // focus was in the window (a click, a key): it stays in the window when its buttons are drawn again, so the keys keep working
     // (never taken back from somewhere else it went meanwhile, a dialog for one)
     const active = content.ownerDocument?.activeElement;
     const loose = !active || active === content.ownerDocument.body;
@@ -165,7 +179,9 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     super._onRender?.(context, options);
     const root = this.element;
     wear(root);
-    installConsoleKeys(this, STEPS);
+    dressTitle(root);
+    addThemeButton(this);
+    installKeys(this, STEPS);
     if (!this._wired) {
       this._wired = true;
       root.addEventListener("click", ev => this.onClick(ev));
@@ -204,20 +220,58 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       <aside class="rpb-nav">${this.navHtml(plan)}</aside>
       <section class="rpb-body">
         <header class="rpb-top">${this.topHtml(plan, { hasList: main.includes('class="rpb-list"') })}</header>
+        ${this.changesHtml(plan)}
         <div class="rpb-main">${main}</div>
       </section>
     </div>`;
   }
 
-  /** Left: the build steps, then Lv 1–20 — Console: key numbers, a glyph per choice and a count; Codex: a contents page, each choice in words (red = not chosen yet). */
+  /** Under the top bar: what the plan changes of what is on the sheet, with "take back" and "apply". Nothing while it changes nothing. */
+  changesHtml(plan) {
+    const n = this.actor ? editCount(plan) : 0;
+    if (!n) return "";
+    const names = [...plan.edits.map(k => this.partLabel(k, plan)), ...Object.keys(plan.skills.ranks).map(s => skillLabel(s))];
+    return `<div class="rpb-changes"><i class="fa-solid fa-pen-to-square"></i><span class="txt" data-tooltip="${esc(names.map(esc).join("<br>"))}"><b>${t("Edit.Count", { n })}</b> ${esc(names.join(" · "))}</span>
+      ${this.editable ? `<button type="button" data-a="edits-drop"><i class="fa-solid fa-rotate-left"></i> ${t("Edit.Drop")}</button>
+      <button type="button" class="primary" data-a="apply" data-mode="current"><i class="fa-solid fa-check"></i> ${t("Edit.Apply")}</button>` : ""}</div>`;
+  }
+
+  /** What a changed part (edits.mjs) is called. */
+  partLabel(key, plan) {
+    const step = k => t(`Step.${STEP_KEY[k]}`);
+    if (STEP_KEY[key]) return step(key);
+    const own = { "anc-boosts": "ancestry", "bg-boosts": "background", "class-key": "class", "class2-key": "class2" }[key];
+    if (own) return `${step(own)} ${own.startsWith("class") ? t("Attr.Key") : t("List.Boost")}`;
+    const [kind, lv] = key.split("-");
+    if (kind === "lv") return `Lv ${lv} ${t("List.Boost")}`;
+    if (kind === "inc") return `Lv ${lv} ${t("Level.Increase")}`;
+    if (kind === "extra") return `Lv ${lv} ${t("Level.IntShort")}`;
+    if (isFeatKey(key)) return `Lv ${lv} ${this.groupLabel(kind, plan)}`;
+    const uuid = key.slice(5).replace(/~/g, ".");
+    return splitName(this.idx.byUuid.get(uuid)?.name ?? [plan.ancestry, plan.heritage, plan.background, plan.class, plan.class2, ...Object.values(plan.feats)].find(x => x?.uuid === uuid)?.name
+      ?? (this.actor?.itemTypes?.feat ?? []).find(f => f.sourceId === uuid)?.name ?? t("Detail.Choices")).main;
+  }
+
+  /** May the user change the ancestry, heritage, background and class here? On a character that is already made: a GM, and players where the world lets them rebuild. */
+  mayRemake(plan) {
+    return plan.base !== "sheet" || game.user.isGM || setting("allowRebuild", true);
+  }
+
+  /** Left: the build steps (an icon, what was chosen, a done / open dot), then Lv 1–20: a picture per choice (filled once made) and a count. */
   navHtml(plan) {
     const idx = this.idx;
-    const look = lookNow();
     const open = openItems(plan, MAX_LEVEL, idx);
     const openSteps = new Set(open.map(o => o.step));
     const cls = entryOf(idx, plan.class);
     const prog = planProgression(plan, idx);
-    const sheetLv = plan.base === "sheet" && !plan.unlocked ? plan.sheet?.level ?? 0 : 0;
+    const sheetLv = plan.base === "sheet" ? plan.sheet?.level ?? 0 : 0;
+    // steps and levels with something changed of what is on the sheet
+    const changed = new Set(Object.keys(plan.skills.ranks ?? {}).length && sheetLv ? ["skills"] : []);
+    for (const k of sheetLv ? plan.edits : []) {
+      const lv = /-(\d+)$/.exec(k)?.[1];
+      if (/^(ancestry|heritage)$/.test(k)) changed.add("ancestry"); else if (/^(background|deity)$/.test(k)) changed.add(k); else if (/^class2?$/.test(k)) changed.add("class");
+      else if (/-(boosts|key)$/.test(k)) changed.add("attributes"); else if (lv && !k.startsWith("pick-")) changed.add(`level-${lv}`);
+    }
     const label = {
       overview: t("Step.Overview"), ancestry: t("Step.Ancestry"), background: t("Step.Background"), class: t("Step.Class"),
       deity: t("Step.Deity"), spells: t("Step.Spells"), attributes: t("Step.Attributes"), skills: t("Step.Skills")
@@ -230,32 +284,46 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       deity: short(plan.deity) ?? "",
       spells: castingSummary(plan.spells?.casting)
     };
-    const top = STEPS.map((s, i) => {
-      const locked = s !== "overview" && s !== "attributes" && s !== "skills" && plan.base === "sheet";
-      const dot = s === "overview" ? "" : locked ? "lock" : openSteps.has(s) ? "open" : (s === "deity" && !plan.deity) || (s === "spells" && !plan.spells?.casting?.tradition) ? "" : "done";
+    const top = STEPS.map(s => {
+      const dot = s === "overview" ? "" : changed.has(s) ? "chg" : openSteps.has(s) ? "open" : (s === "deity" && !plan.deity) || (s === "spells" && !plan.spells?.casting?.tradition) ? "" : "done";
       return `<button type="button" class="rpb-step ${this.ui.step === s ? "on" : ""}" data-a="step" data-step="${s}">
-        <span class="no">${i + 1}</span><span class="lbl"><i class="fa-solid ${STEP_ICON[s]}"></i> ${label[s]}</span>${value[s] ? `<small>${esc(value[s])}</small>` : ""}<span class="dot ${dot}">${dot === "lock" ? `<i class="fa-solid fa-lock"></i>` : ""}</span></button>`;
+        <i class="fa-solid ${STEP_ICON[s]} ic"></i><span class="lbl">${label[s]}</span>${value[s] ? `<small>${esc(value[s])}</small>` : ""}${s === "overview" ? "" : `<span class="dot ${dot}"></span>`}</button>`;
     }).join("");
+    // what each picture means (a tooltip on each)
+    const tip = kind => (kind === "inc" ? t("Level.Increase") : kind === "boost" ? t("Attr.Title") : this.groupLabel(kind, plan));
+    const icon = kind => (kind === "inc" ? INC_ICON : kind === "boost" ? BOOST_ICON : GROUP_ICON[kind] ?? "fa-star");
     const levels = [];
     for (let lv = 1; lv <= MAX_LEVEL; lv++) {
-      const lock = lv <= sheetLv;
+      const past = lv <= sheetLv;   // on the sheet: skill increases aren't kept by level there, so they count as made
       const parts = (cls ? slotsAt(prog, lv) : []).map(s => ({ kind: s.group, done: !!plan.feats[s.id] }));
-      if (cls && lv > 1 && prog.skillIncrease.includes(lv)) parts.push({ kind: "inc", done: !!plan.skills.increases[lv] });
+      if (cls && lv > 1 && prog.skillIncrease.includes(lv)) parts.push({ kind: "inc", done: past || !!plan.skills.increases[lv] });
       if (prog.boosts.includes(lv)) parts.push({ kind: "boost", done: boostDone(plan, lv) });
-      const dot = lock ? "lock" : openSteps.has(`level-${lv}`) ? "open" : cls ? "done" : "";
+      const dot = changed.has(`level-${lv}`) ? "chg" : past ? "past" : openSteps.has(`level-${lv}`) ? "open" : cls ? "done" : "";
       const atPreview = lv === this.ui.previewLevel ? "preview" : "";
-      const f = p => (p.done || lock ? "f" : "");
-      const mark = look === "codex"
-        ? `<span class="lead"></span><span class="w">${parts.map(p => `<span class="${f(p)}">${esc(t(`Nav.Kind.${p.kind}`))}</span>`).join("<i>·</i>") || "—"}</span>`
-        : `<span class="icons">${parts.map(p => (p.kind === "inc" || p.kind === "boost"
-          ? `<i class="g ${f(p)}"><span class="fa-solid ${p.kind === "inc" ? "fa-arrow-up" : "fa-plus"}"></span></i>`
-          : `<i class="${f(p)}">${esc(t(`Nav.Glyph.${p.kind}`))}</i>`)).join("")}</span><em>${lock ? parts.length : parts.filter(p => p.done).length}/${parts.length}</em>`;
-      levels.push(`<button type="button" class="rpb-lv ${dot} ${this.ui.step === `level-${lv}` ? "on" : ""} ${atPreview}" data-a="step" data-step="level-${lv}">
-        <b>${look === "console" && lv < 10 ? `<span class="pad">0</span>` : ""}${lv}</b>${mark}<span class="dot ${dot}"></span></button>`);
+      const icons = parts.map(p => `<i class="fa-solid ${icon(p.kind)} ${p.done ? "f" : ""}" role="img" aria-label="${esc(tip(p.kind))}" data-tooltip="${esc(tip(p.kind))}"></i>`).join("");
+      const n = parts.filter(p => p.done).length;
+      levels.push(`<button type="button" class="rpb-lv ${dot} ${n === parts.length && parts.length ? "full" : ""} ${this.ui.step === `level-${lv}` ? "on" : ""} ${atPreview}" data-a="step" data-step="level-${lv}">
+        <b>Lv ${lv}</b><span class="icons">${icons}</span><em>${n}/${parts.length}</em></button>`);
     }
-    const head = look === "codex" ? `<div class="rpb-nav-title">${t("Nav.Contents")}</div>` : `<div class="rpb-lv-head first">${t("Nav.Build")}</div>`;
-    const keys = look === "console" ? ` <span class="keys"><kbd>Ctrl</kbd><kbd>↑</kbd><kbd>↓</kbd></span>` : "";
-    return `<div class="rpb-nav-steps">${head}${top}<div class="rpb-lv-head">${t("Nav.Levels")}${keys}</div>${levels.join("")}</div>`;
+    const keys = ` <span class="keys"><kbd>Ctrl</kbd><kbd>↑</kbd><kbd>↓</kbd></span>`;
+    return `${this.whoHtml()}<div class="rpb-nav-steps"><div class="rpb-lv-head first">${t("Nav.Build")}</div>${top}<div class="rpb-lv-head">${t("Nav.Levels")}${keys}</div>${levels.join("")}</div>`;
+  }
+
+  /** Over the steps: whose build this is, a way to the user's other characters, and to a new one. Nothing with one character and no room for more. */
+  whoHtml() {
+    const a = this.actor;
+    const others = charactersFor().some(x => x !== a), make = !!a && canCreateMore();
+    if (!others && !make) return "";
+    const face = `${a ? `<img src="${esc(a.img)}" alt="">` : `<i class="fa-solid fa-user-plus"></i>`}<b>${esc(a?.name ?? t("Plan.DraftName"))}</b>`;
+    return `<div class="rpb-who">${others ? `<button type="button" class="cur" data-a="who" data-tooltip="${esc(t("Who.Switch"))}">${face}<i class="fa-solid fa-chevron-down"></i></button>` : `<div class="cur">${face}</div>`}
+      ${make ? `<button type="button" class="new" data-a="who-new" data-tooltip="${esc(t("Who.New"))}" aria-label="${esc(t("Who.New"))}"><i class="fa-solid fa-user-plus"></i></button>` : ""}</div>`;
+  }
+
+  /** Another character (null: a new one) in this window's place. This one's changes save themselves. */
+  switchTo(actor) {
+    const { left, top, width, height } = this.position;
+    openBuilder(actor, { position: { left, top, width, height } });
+    this.close();
   }
 
   topHtml(plan, { hasList = false } = {}) {
@@ -265,9 +333,9 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         ${this.actor && activePlanId(this.actor) === p.id ? `<i class="fa-solid fa-star star" data-tooltip="${esc(t("Plan.ActiveHint"))}"></i>` : ""}</button>`).join("");
     const canAdd = this.actor && this.editable && this.plans.length < maxPlans();
     const levelOpts = Array.from({ length: MAX_LEVEL }, (_, i) => `<option value="${i + 1}" ${i + 1 === this.ui.previewLevel ? "selected" : ""}>Lv ${i + 1}</option>`).join("");
-    // Console: the search box of the list on screen, up here (Ctrl+K); without a list it waits, greyed
-    const find = lookNow() === "console" ? `<label class="rpb-cmd ${hasList ? "" : "off"}"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-a="search" value="${esc(hasList ? this.ui.search : "")}"
-        placeholder="${esc(t(hasList ? "List.Search" : "Keys.NoList"))}" ${hasList ? "" : "disabled"}><kbd>Ctrl K</kbd></label>` : "";
+    // the search box of the list on screen, up here (Ctrl+K); without a list it waits, greyed
+    const find = `<label class="rpb-cmd ${hasList ? "" : "off"}"><i class="fa-solid fa-magnifying-glass"></i><input type="search" data-a="search" value="${esc(hasList ? this.ui.search : "")}"
+        placeholder="${esc(t(hasList ? "List.Search" : "Keys.NoList"))}" ${hasList ? "" : "disabled"}><kbd>Ctrl K</kbd></label>`;
     return `<div class="rpb-plans">${tabs}
         ${canAdd ? `<button type="button" class="rpb-plan add" data-a="plan-menu" data-tooltip="${esc(t("Plan.AddHint"))}"><i class="fa-solid fa-plus"></i></button>` : ""}</div>
       <div class="rpb-top-right">${find}
@@ -318,50 +386,67 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     return { boosts, flaws };
   }
 
-  attrFilterHtml() {
+  attrFilterHtml(flaws = true) {
     const chips = ATTRS.map(a => `<label class="chip ${this.ui.attrBoost.has(a) ? "on" : ""}"><input type="checkbox" data-a="f-boost" data-attr="${a}" ${this.ui.attrBoost.has(a) ? "checked" : ""}> +${esc(attrLabel(a))}</label>`).join("");
     const flaw = ["any", "none", "has"].map(k => `<option value="${k}" ${this.ui.flaw === k ? "selected" : ""}>${t(`List.Flaw.${k}`)}</option>`).join("");
     return `<div class="opts attrs"><span class="lbl" data-tooltip="${esc(t("List.BoostHint"))}">${t("List.Boost")}</span>${chips}
-      <select data-a="f-flaw">${flaw}</select></div>`;
+      ${flaws ? `<select data-a="f-flaw">${flaw}</select>` : ""}</div>`;
   }
 
-  filterBarHtml({ tabs = null, prereq = false, attrs = false } = {}) {
+  /** Backgrounds by book: chips for the kinds, a list for the Adventure Paths (all, none or one). Kept on this computer. */
+  get books() {
+    const f = bookFilter(setting("books", null));
+    // one Adventure Path picked in another world whose packs don't have it: all
+    if (!["all", "none"].includes(f.ap) && !apLines(this.idx?.background).some(([l]) => l === f.ap)) f.ap = "all";
+    return f;
+  }
+
+  bookFilterHtml() {
+    const f = this.books, on = k => !f.off.includes(k);
+    const chips = BOOK_KINDS.map(k => `<label class="chip ${on(k) ? "on" : ""}"><input type="checkbox" data-a="f-book" data-k="${k}" ${on(k) ? "checked" : ""}> ${t(`List.Book.${k}`)}</label>`).join("");
+    const opt = (v, l) => `<option value="${esc(v)}" ${f.ap === v ? "selected" : ""}>${esc(l)}</option>`;
+    const one = apLines(this.idx.background).map(([l, n]) => opt(l, `${l} (${n})`)).join("");
+    return `<div class="opts books"><span class="lbl" data-tooltip="${esc(t("List.BooksHint"))}">${t("List.Books")}</span>${chips}
+      <select data-a="f-ap">${opt("all", t("List.Ap.all"))}${opt("none", t("List.Ap.none"))}${one ? `<optgroup label="${esc(t("List.Ap.one"))}">${one}</optgroup>` : ""}</select></div>`;
+  }
+
+  filterBarHtml({ tabs = null, prereq = false, attrs = false, books = false } = {}) {
     const hideLegacy = setting("hideLegacy", false);
     const rar = RARITY.map(r => `<label class="chip ${this.ui.rarity.has(r) ? "on" : ""}"><input type="checkbox" data-a="f-rarity" data-r="${r}" ${this.ui.rarity.has(r) ? "checked" : ""}> ${esc(rarityLabel(r))}</label>`).join("");
-    const search = lookNow() === "console" ? "" : `<input type="search" data-a="search" value="${esc(this.ui.search)}" placeholder="${esc(t("List.Search"))}">`;
+    // (the list's search box is the one in the top bar)
     return `<div class="rpb-filter">
-      ${search}
       ${tabs ? `<div class="tabs">${tabs.map(([k, l]) => `<button type="button" class="${this.ui.tab === k ? "on" : ""}" data-a="tab" data-tab="${k}">${esc(l)}</button>`).join("")}</div>` : ""}
       <div class="opts">
         ${prereq ? `<label><input type="checkbox" data-a="f-met" ${this.ui.onlyMet ? "checked" : ""}> ${t("List.OnlyMet")}</label>
           <span class="legend" data-tooltip="${esc(t("List.LegendHint"))}"><b class="ok">✔</b> ${t("List.LegendOk")} <b class="no">✖</b> ${t("List.LegendNo")} <b class="unk">?</b> ${t("List.LegendUnknown")}</span>` : ""}
         <label class="rpb-check ${hideLegacy ? "locked" : ""}" ${hideLegacy ? `data-tooltip="${esc(t("List.LegacyDisabled"))}"` : ""}><input type="checkbox" data-a="f-legacy" ${this.ui.legacy && !hideLegacy ? "checked" : ""} ${hideLegacy ? "disabled" : ""}><span>${t("List.Legacy")}</span></label>
         ${rar}
-      </div>${attrs ? this.attrFilterHtml() : ""}</div>`;
+      </div>${attrs ? this.attrFilterHtml(!books) : ""}${books ? this.bookFilterHtml() : ""}</div>`;
   }
 
-  filtered(list) {
+  filtered(list, { books = this.ui.step === "background" && !this.ui.picker ? this.books : null } = {}) {
     const q = norm(this.ui.search);
     const attrs = this.ui.attrBoost.size || this.ui.flaw !== "any";
     return list.filter(e => (!q || e.search.includes(q)) && ((this.ui.legacy && !setting("hideLegacy", false)) || e.remaster !== false) && this.ui.rarity.has(e.rarity) && rarityAllowed(e.rarity) && variantAllowed(e)
-      && (!attrs || !["ancestry", "background"].includes(e.type) || this.attrOk(e)));
+      && (!attrs || !["ancestry", "background"].includes(e.type) || this.attrOk(e)) && (!books || e.type !== "background" || bookShown(e, books)));
   }
 
   attrOk(e) {
     const { boosts, flaws } = this.boostInfo(e);
     if ([...this.ui.attrBoost].some(a => !boosts.has(a))) return false;
+    if (e.type === "background") return true;   // no flaws there, and no flaw box on that page
     if (this.ui.flaw === "none" && flaws.size) return false;
     if (this.ui.flaw === "has" && !flaws.size) return false;
     return true;
   }
 
-  pickHtml(title, listHtml, { tabs = null, prereq = false, back = null, hint = "", attrs = false } = {}) {
-    const keys = lookNow() === "console" ? `<div class="rpb-keys">${kbd(["↑", "↓"], t("Keys.Move"))}${kbd(["Enter"], t("Keys.Choose"))}${kbd(["/"], t("Keys.Find"))}${back ? kbd(["Esc"], t("Keys.Back")) : ""}</div>` : "";
+  pickHtml(title, listHtml, { tabs = null, prereq = false, back = null, hint = "", attrs = false, books = false } = {}) {
+    const keys = `<div class="rpb-keys">${kbd(["↑", "↓"], t("Keys.Move"))}${kbd(["Enter"], t("Keys.Choose"))}${kbd(["/"], t("Keys.Find"))}${back ? kbd(["Esc"], t("Keys.Back")) : ""}</div>`;
     return `<div class="rpb-pick">
       <div class="rpb-pick-left">
         <div class="rpb-pick-title">${back ? `<button type="button" class="back" data-a="${back}"><i class="fa-solid fa-arrow-left"></i></button>` : ""}<h3>${title}</h3></div>
         ${hint ? `<p class="rpb-hint">${hint}</p>` : ""}
-        ${this.filterBarHtml({ tabs, prereq, attrs })}
+        ${this.filterBarHtml({ tabs, prereq, attrs, books })}
         <div class="rpb-list">${listHtml}</div>${keys}
       </div>
       <div class="rpb-detail">${this.ui.detail ? `<div class="rpb-detail-body" data-uuid="${this.ui.detail}"><p class="rpb-dim"><i class="fa-solid fa-spinner fa-spin"></i></p></div>` : `<p class="rpb-dim">${t("List.PickHint")}</p>`}</div>
@@ -376,7 +461,13 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     rows = rows.slice(0, this.ui.limit);
     const html = rows.map(({ e, pr }) => this.rowHtml(e, { selected: e.uuid === selectedUuid, prereq: pr })).join("");
     const more = total > rows.length ? `<button type="button" class="rpb-more" data-a="more">${t("List.More", { n: total - rows.length })}</button>` : "";
-    return (html || `<p class="rpb-dim">${t("List.Empty")}</p>`) + more + `<div class="rpb-count">${t("List.Count", { n: total })}</div>`;
+    const hid = entries[0]?.type === "background" ? this.filtered(entries, { books: null }).length - all.length : 0;
+    return (html || `<p class="rpb-dim">${t("List.Empty")}</p>`) + more + `<div class="rpb-count">${t("List.Count", { n: total })}${hid ? ` · ${t("List.BooksHidden", { n: hid })}` : ""}</div>`;
+  }
+
+  async setBooks(f) {
+    await game.settings.set(MID, "books", bookFilter(f));
+    this.refreshList();
   }
 
   /** Re-draw only the list (typing in the search box keeps its focus). */
@@ -427,23 +518,15 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
 
   /* ---------------- ancestry / heritage / background / class ---------------- */
 
-  lockedNote(plan) {
-    return `<div class="rpb-locked"><i class="fa-solid fa-lock"></i> ${t("Locked.Sheet", { level: plan.sheet?.level ?? 1 })}</div>`;
-  }
-
-  /** Sheet plans: levels the sheet already has are locked until unlocked. */
-  unlockButton(plan, lv) {
-    if (plan.base !== "sheet" || !plan.sheet || lv > plan.sheet.level || !this.editable) return "";
-    return plan.unlocked
-      ? `<button type="button" class="rpb-unlock on" data-a="unlock" data-tooltip="${esc(t("Locked.RelockHint"))}"><i class="fa-solid fa-lock-open"></i> ${t("Locked.Unlocked")}</button>`
-      : `<button type="button" class="rpb-unlock" data-a="unlock" data-tooltip="${esc(t("Locked.UnlockHint"))}"><i class="fa-solid fa-lock"></i> ${t("Locked.Unlock")}</button>`;
+  /** A sheet plan's note: this is what the sheet has now, and a change goes on it with "apply". */
+  sheetNote(plan) {
+    return `<p class="rpb-hint">${t(this.mayRemake(plan) ? "Edit.Hint" : "Edit.GmOnly")}</p>`;
   }
 
   ancestryHtml(plan) {
-    if (plan.base === "sheet") return this.lockedSummary(plan, ["ancestry", "heritage"]);
     const sub = `<div class="rpb-subtabs"><button type="button" class="on">${t("Step.AncestryOnly")}</button>
       <button type="button" data-a="sub" data-sub="heritage" ${plan.ancestry ? "" : "disabled"}>${t("Step.Heritage")}${plan.heritage ? `: ${esc(plan.heritage.name)}` : ""}</button></div>`;
-    return sub + this.pickHtml(t("Pick.Ancestry"), this.currentListHtml(), { attrs: true });
+    return sub + this.pickHtml(t("Pick.Ancestry"), this.currentListHtml(), { attrs: true, hint: this.mayRemake(plan) ? "" : t("Edit.GmOnly") });
   }
 
   heritagesFor(plan) {
@@ -460,24 +543,15 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
 
   abcHtml(plan, kind) {
     if (kind === "class" && dualActive()) return this.classStepHtml(plan);
-    if (plan.base === "sheet") return this.lockedSummary(plan, [kind]);
-    return this.pickHtml(t(`Pick.${{ class: "Class", background: "Background", deity: "Deity" }[kind]}`), this.currentListHtml(), { hint: kind === "deity" ? t("Pick.DeityHint") : "", attrs: kind === "background" });
+    return this.pickHtml(t(`Pick.${{ class: "Class", background: "Background", deity: "Deity" }[kind]}`), this.currentListHtml(), { hint: kind === "deity" ? t("Pick.DeityHint") : this.mayRemake(plan) ? "" : t("Edit.GmOnly"), attrs: kind === "background", books: kind === "background" });
   }
 
   /** Dual class (Dual Class Items on): the class step has a tab for each class. */
   classStepHtml(plan) {
-    if (plan.base === "sheet") return this.lockedSummary(plan, plan.class2 ? ["class", "class2"] : ["class"]);
     const second = this.ui.sub === "class2";
     const sub = `<div class="rpb-subtabs"><button type="button" class="${second ? "" : "on"}" data-a="sub" data-sub="class">${t("Step.Class1")}${plan.class ? `: ${esc(plan.class.name)}` : ""}</button>
       <button type="button" class="${second ? "on" : ""}" data-a="sub" data-sub="class2" ${plan.class ? "" : "disabled"}>${t("Step.Class2")}${plan.class2 ? `: ${esc(plan.class2.name)}` : ""}</button></div>`;
     return sub + this.pickHtml(t(second ? "Pick.Class2" : "Pick.Class"), this.currentListHtml(), { hint: t(second ? "Dual.Hint" : "Dual.HintFirst") });
-  }
-
-  lockedSummary(plan, keys) {
-    const cards = keys.map(k => plan[k] ? `<div class="rpb-card"><img src="${esc(plan[k].img)}" alt=""><div><small>${t(`Step.${STEP_KEY[k]}`)}</small><b>${esc(plan[k].name)}</b></div>
-      <button type="button" data-a="peek" data-uuid="${plan[k].uuid}"><i class="fa-solid fa-circle-info"></i></button></div>` : "").join("");
-    return `${this.lockedNote(plan)}<div class="rpb-cards">${cards}</div><p class="rpb-hint">${t("Locked.FreeHint")}</p>
-      <div class="rpb-detail solo">${this.ui.detail ? `<div class="rpb-detail-body" data-uuid="${this.ui.detail}"></div>` : ""}</div>`;
   }
 
   /* ---------------- attributes ---------------- */
@@ -487,7 +561,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const anc = entryOf(idx, plan.ancestry);
     const bg = entryOf(idx, plan.background);
     const cls = entryOf(idx, plan.class);
-    const locked1 = plan.base === "sheet";
+    const locked1 = !this.mayRemake(plan);
     const cell = (row, a, { on = false, fixed = false, flaw = false, allowed = true } = {}) =>
       `<td><button type="button" class="b ${on ? "on" : ""} ${fixed ? "fixed" : ""} ${flaw ? "flaw" : ""}" ${(!allowed || fixed || flaw || !this.editable) ? "disabled" : ""}
         data-a="boost" data-row="${row}" data-attr="${a}">${flaw ? "−" : on || fixed ? "+" : ""}</button></td>`;
@@ -541,15 +615,14 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         continue;
       }
       const picks = boostList(plan, lv).filter(a => ATTRS.includes(a));
-      const locked = lockedAt(plan, lv);
-      rows.push(`<tr class="${lv > this.ui.previewLevel ? "future" : ""}"><th>Lv ${lv} <small>${t("Attr.FourFree", { n: picks.length })}</small></th>${ATTRS.map(a => cell(`lv-${lv}`, a, { on: picks.includes(a), allowed: !locked && (picks.includes(a) || picks.length < 4) })).join("")}</tr>`);
+      rows.push(`<tr class="${lv > this.ui.previewLevel ? "future" : ""}"><th>Lv ${lv} <small>${t("Attr.FourFree", { n: picks.length })}</small></th>${ATTRS.map(a => cell(`lv-${lv}`, a, { on: picks.includes(a), allowed: picks.includes(a) || picks.length < 4 })).join("")}</tr>`);
     }
     const res = attributes(plan, this.ui.previewLevel, idx);
     const head = ATTRS.map(a => `<th class="a">${esc(attrLabel(a))}</th>`).join("");
     const total = ATTRS.map(a => `<td class="total ${res.key === a ? "key" : ""}">${signed(res.mods[a])}${res.partial[a] ? `<sup data-tooltip="${esc(t("Attr.Partial"))}">½</sup>` : ""}</td>`).join("");
     return `<div class="rpb-pane">
       <h3>${t("Attr.Title")}</h3>
-      ${locked1 ? this.lockedNote(plan) : `<p class="rpb-hint">${t(gab ? "Attr.HintGradual" : "Attr.Hint")}</p>`}
+      ${plan.base === "sheet" ? this.sheetNote(plan) : `<p class="rpb-hint">${t(gab ? "Attr.HintGradual" : "Attr.Hint")}</p>`}
       <table class="rpb-boosts"><thead><tr><th></th>${head}</tr></thead><tbody>${rows.join("")}</tbody>
         <tfoot><tr><th>${t("Attr.Result", { level: this.ui.previewLevel })}</th>${total}</tr></tfoot></table>
     </div>`;
@@ -559,41 +632,45 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
 
   skillsHtml(plan) {
     const idx = this.idx;
-    const locked = plan.base === "sheet";
+    const sheet = plan.base === "sheet";
     const one = levelOneSkills(plan, idx);
     const chosen = new Set(plan.skills.trained ?? []);
     const left = one.free - [...chosen].filter(s => !one.auto.has(s)).length;
     // a sheet plan is audited against the character as it is now (right after a level-up too)
-    const live = locked && this.actor ? refreshSheetPlan(plan, this.actor) : plan;
-    const audit = skillAudit(live, idx, locked ? this.actor : null);
+    const live = sheet && this.actor ? refreshSheetPlan(plan, this.actor) : plan;
+    const audit = skillAudit(live, idx, sheet ? this.actor : null, sheet ? { ranks: live.sheet?.ranks } : {});
     const ranks = skillRanks(live, this.ui.previewLevel, idx);
-    const canExtra = locked && !!this.actor && this.editable;
+    const canExtra = sheet && !!this.actor && this.editable;
+    const cap = sheet ? maxRankAt(live.sheet?.level ?? 1) : 0;
+    const later = !sheet || this.ui.previewLevel > (live.sheet?.level ?? 1);
     const rows = skillSlugs().map(s => {
       const auto = one.auto.has(s);
       const on = auto || chosen.has(s);
-      const canToggle = !locked && !auto && this.editable && (on || left > 0);
+      const canToggle = !sheet && !auto && this.editable && (on || left > 0);
       const a = audit.rows[s];
-      const trained = locked ? a.rank >= 1 : on;
+      const trained = sheet ? a.rank >= 1 : on;
+      const now = sheet ? Number(live.sheet?.ranks?.[s] ?? 0) : 0;
+      const step = (d, ok) => `<button type="button" data-a="rank" data-skill="${s}" data-to="${now + d}" ${ok && this.editable ? "" : "disabled"} aria-label="${esc(`${skillLabel(s)} ${rankLabel(Math.max(0, Math.min(4, now + d)))}`)}"><i class="fa-solid fa-${d > 0 ? "plus" : "minus"}"></i></button>`;
       const src = a.unknown ? `<span class="q" data-tooltip="${esc(t("Audit.Unknown"))}">?</span>`
         : trained && a.sources.length ? `<span data-tooltip="${esc(a.sources.join("<br>"))}">${esc(a.sources[0])}</span>` : "";
       const badge = a.outside ? `<span class="rpb-xbadge" data-tooltip="${esc(a.records.map(r => [extraLine(r), r.note].filter(Boolean).join(" · ")).join("<br>"))}">${t("Extra.Badge")}</span>` : "";
       const fix = canExtra && a.fix ? `<button type="button" class="rpb-xbtn" data-a="extra-row" data-skill="${s}" data-from="${a.fix.from}" data-to="${a.fix.to}" data-tooltip="${esc(t("Extra.BtnHint"))}">${t("Extra.Btn")}</button>` : "";
       return `<tr class="${trained ? "trained" : ""} ${a.unknown || a.over ? "warn" : ""}">
         <td class="nm">${esc(skillLabel(s))}</td>
-        ${locked ? "" : `<td><button type="button" class="t ${on ? "on" : ""} ${auto ? "auto" : ""}" data-a="skill" data-skill="${s}" ${canToggle ? "" : "disabled"}
+        ${sheet ? `<td class="rkset r${now} ${s in (live.skills.ranks ?? {}) ? "chg" : ""}">${step(-1, now > (auto ? 1 : 0))}<span>${esc(rankLabel(now))}</span>${step(1, now < cap)}</td>` : `<td><button type="button" class="t ${on ? "on" : ""} ${auto ? "auto" : ""}" data-a="skill" data-skill="${s}" ${canToggle ? "" : "disabled"}
               data-tooltip="${esc(auto ? t("Skills.Auto") : "")}">${on ? "✔" : ""}</button></td>`}
         <td class="src">${src}${badge}</td>
-        <td class="rk r${ranks[s]}">${esc(rankLabel(ranks[s]))}</td>
+        ${later ? `<td class="rk r${ranks[s]}">${esc(rankLabel(ranks[s]))}</td>` : ""}
         <td class="fx">${fix}</td></tr>`;
     }).join("");
     const lores = one.lores.length ? `<p class="rpb-hint"><b>${t("Skills.Lores")}</b> ${one.lores.map(esc).join(", ")}</p>` : "";
     return `<div class="rpb-pane">
-      <h3>${t(locked ? "Skills.TitleSheet" : "Skills.Title")}</h3>
-      ${locked ? this.lockedNote(live) : `<p class="rpb-hint">${t("Skills.Hint", { n: one.free, left: Math.max(0, left) })}</p>`}
-      ${this.auditHtml(audit, { sheet: locked })}
+      <h3>${t(sheet ? "Skills.TitleSheet" : "Skills.Title")}</h3>
+      ${sheet ? `<p class="rpb-hint">${t("Edit.SkillHint")}</p>` : `<p class="rpb-hint">${t("Skills.Hint", { n: one.free, left: Math.max(0, left) })}</p>`}
+      ${this.auditHtml(audit, { sheet })}
       ${lores}
-      <table class="rpb-skills"><thead><tr><th></th>${locked ? "" : `<th>${t("Skills.Lv1")}</th>`}<th>${t("Audit.Source")}</th><th>${t("Skills.At", { level: this.ui.previewLevel })}</th><th></th></tr></thead><tbody>${rows}</tbody></table>
-      ${locked && this.actor ? this.extrasHtml(canExtra) : ""}
+      <table class="rpb-skills"><thead><tr><th></th><th>${t(sheet ? "Edit.RankNow" : "Skills.Lv1")}</th><th>${t("Audit.Source")}</th>${later ? `<th>${t("Skills.At", { level: this.ui.previewLevel })}</th>` : ""}<th></th></tr></thead><tbody>${rows}</tbody></table>
+      ${sheet && this.actor ? this.extrasHtml(canExtra) : ""}
     </div>`;
   }
 
@@ -648,7 +725,8 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     if (!cls) return `<div class="rpb-pane"><p class="rpb-dim">${t("Level.NeedClass")}</p></div>`;
     const cls2 = secondClass(plan, idx);
     const prog = planProgression(plan, idx);
-    const locked = lockedAt(plan, lv);
+    const past = plan.base === "sheet" && lv <= (plan.sheet?.level ?? 0);   // on the sheet already
+    const lacks = past ? sheetLacks(plan, idx) : null;
     const parts = [];
     // the level's checklist (what is chosen, what is left) and each section's mark: done ✓, to do ○, info
     const todo = [];
@@ -676,37 +754,39 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
           ${ref ? `<button type="button" class="feat ${this.ui.detail === ref.uuid ? "peek" : ""}" data-a="peek" data-uuid="${ref.uuid}"><img src="${esc(ref.img)}" alt=""> <span class="fn">${nameHtml(entry?.name ?? ref.name, entry?.original)}</span>
               ${pr && pr.state !== "ok" ? `<span class="pr ${pr.state}" data-tooltip="${esc(pr.parts.map(p => `${p.ok === true ? "✔" : p.ok === false ? "✖" : "?"} ${p.text}`).join("<br>"))}">${pr.state === "no" ? "✖" : "?"}</span>` : ""}</button>`
             : `<span class="empty">${t("Level.Empty")}</span>`}
-          ${locked ? `<i class="fa-solid fa-lock rpb-dim" data-tooltip="${esc(t("Locked.Short"))}"></i>` : `
-            <button type="button" class="pick" data-a="slot" data-slot="${s.id}">${ref ? t("Level.Change") : t("Level.Choose")}</button>
-            ${ref ? `<button type="button" class="clear" data-a="slot-clear" data-slot="${s.id}" data-tooltip="${esc(t("Level.Clear"))}"><i class="fa-solid fa-xmark"></i></button>` : ""}`}
+          ${this.editable ? `<button type="button" class="pick" data-a="slot" data-slot="${s.id}">${ref ? t("Level.Change") : t("Level.Choose")}</button>
+            ${ref && (!past || edited(plan, s.id)) ? `<button type="button" class="clear" data-a="slot-clear" data-slot="${s.id}" data-tooltip="${esc(t(past ? "Edit.Drop" : "Level.Clear"))}"><i class="fa-solid fa-${past ? "rotate-left" : "xmark"}"></i></button>` : ""}` : ""}
         </div>`;
       }).join("")}</section>`);
     }
     // Skill increase.
-    if (lv > 1 && prog.skillIncrease.includes(lv)) {
+    const toSkills = `<p class="rpb-hint">${t("Edit.SkillsThere")} <button type="button" class="rpb-golink" data-a="step" data-step="skills">${t("Step.Skills")} <i class="fa-solid fa-arrow-right"></i></button></p>`;
+    if (past && lv > 1 && prog.skillIncrease.includes(lv) && !plan.skills.increases[lv] && !lacks.inc) {
+      parts.push(`<section class="rpb-sec">${head("done", INC_ICON, t("Level.Increase"))}${toSkills}</section>`);
+    } else if (lv > 1 && prog.skillIncrease.includes(lv)) {
       const before = skillRanks(plan, lv - 1, idx);
       const cap = maxRankAt(lv);
       const cur = plan.skills.increases[lv] ?? "";
       const grid = skillSlugs().map(s => {
         const r = before[s];
-        const ok = r < cap && !locked && this.editable;
+        const ok = r < cap && this.editable;
         const selected = cur === s;
         const next = Math.min(r + 1, cap);
         const label = `${skillLabel(s)}: ${rankLabel(r)}${r < cap ? ` → ${rankLabel(next)}` : ""}`;
-        return `<button type="button" class="${selected ? "on" : ""}" data-a="increase-pick" data-level="${lv}" data-skill="${s}" ${!locked && this.editable && (ok || selected) ? "" : "disabled"}
+        return `<button type="button" class="${selected ? "on" : ""}" data-a="increase-pick" data-level="${lv}" data-skill="${s}" ${this.editable && (ok || selected) ? "" : "disabled"}
           aria-pressed="${selected}" aria-label="${esc(label)}" data-tooltip="${esc(label)}" data-rutz-tip-delay="1000">
           <b>${esc(skillLabel(s))}</b><span class="rpb-rank-lights" aria-hidden="true"><span class="rpb-rank-light r${r}"></span>${r < cap ? `<span class="rpb-rank-arrow">→</span><span class="rpb-rank-light r${next} ${selected ? "" : "preview"}"></span>` : ""}</span></button>`;
       }).join("");
       todo.push([!!cur, t("Level.Increase")]);
-      parts.push(`<section class="rpb-sec rpb-increase">${head(cur ? "done" : "todo", "fa-arrow-up", t("Level.Increase"))}
+      parts.push(`<section class="rpb-sec rpb-increase">${head(cur ? "done" : "todo", INC_ICON, t("Level.Increase"))}
         <div class="rpb-skillgrid">${grid}</div>
         <p class="rpb-hint">${t("Level.IncreaseHint", { rank: rankLabel(cap) })}</p></section>`);
     }
     // Extra trained skill from a raised Intelligence.
-    if (intBonusLevels(plan, idx).includes(lv)) {
+    if (intBonusLevels(plan, idx).includes(lv) && !(past && !plan.skills.extra?.[lv] && !lacks.train)) {
       const ranks = skillRanks(plan, lv, idx);
       const cur = plan.skills.extra?.[lv] ?? "";
-      const grid = skillSlugs().filter(s => ranks[s] === 0 || s === cur).map(s => `<button type="button" class="${cur === s ? "on" : ""}" data-a="extra-pick" data-level="${lv}" data-skill="${s}" ${locked || !this.editable ? "disabled" : ""}><b>${esc(skillLabel(s))}</b></button>`).join("");
+      const grid = skillSlugs().filter(s => ranks[s] === 0 || s === cur).map(s => `<button type="button" class="${cur === s ? "on" : ""}" data-a="extra-pick" data-level="${lv}" data-skill="${s}" ${this.editable ? "" : "disabled"}><b>${esc(skillLabel(s))}</b></button>`).join("");
       todo.push([!!cur, t("Level.IntShort")]);
       parts.push(`<section class="rpb-sec">${head(cur ? "done" : "todo", "fa-brain", t("Level.IntSkill"))}
         <div class="rpb-skillgrid">${grid}</div></section>`);
@@ -722,10 +802,10 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       const before = attributes(plan, lv - 1, idx).mods;
       const after = attributes(plan, lv, idx);
       todo.push([!!mine, t("List.Boost")]);
-      parts.push(`<section class="rpb-sec rpb-boost-sec">${head(mine ? "done" : "todo", "fa-plus", t("Level.BoostGradual", { n: mine ? 1 : 0 }))}<div class="rpb-boostrow">${ATTRS.map(a => {
+      parts.push(`<section class="rpb-sec rpb-boost-sec">${head(mine ? "done" : "todo", BOOST_ICON, t("Level.BoostGradual", { n: mine ? 1 : 0 }))}<div class="rpb-boostrow">${ATTRS.map(a => {
         const other = elsewhere(a);
         const tip = other ? t("Level.BoostTakenAt", { level: other }) : `${attrLabel(a)} ${signed(before[a])} → ${signed(after.mods[a])}${after.partial[a] ? " (½)" : ""}`;
-        return `<button type="button" class="${mine === a ? "on" : ""} ${other ? "taken" : ""}" data-a="boost" data-row="gab-${lv}" data-attr="${a}" ${locked || !this.editable || other ? "disabled" : ""}
+        return `<button type="button" class="${mine === a ? "on" : ""} ${other ? "taken" : ""}" data-a="boost" data-row="gab-${lv}" data-attr="${a}" ${!this.editable || other ? "disabled" : ""}
           data-tooltip="${esc(tip)}">
           <span class="nm"><b>${esc(attrLabel(a))}</b><em>${other ? `<small>Lv ${other}</small>` : signed(after.mods[a])}</em></span>${this.boostPips(before[a], after.mods[a], !!after.partial[a], mine === a)}</button>`;
       }).join("")}</div>
@@ -735,8 +815,8 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       const before = attributes(plan, lv - 1, idx).mods;
       const after = attributes(plan, lv, idx);
       todo.push([picks.length >= 4, picks.length >= 4 ? t("List.Boost") : t("Level.BoostsLeft", { n: 4 - picks.length })]);
-      parts.push(`<section class="rpb-sec rpb-boost-sec">${head(picks.length >= 4 ? "done" : "todo", "fa-plus", t("Level.Boosts", { n: picks.length }))}<div class="rpb-boostrow">${ATTRS.map(a =>
-        `<button type="button" class="${picks.includes(a) ? "on" : ""}" data-a="boost" data-row="lv-${lv}" data-attr="${a}" ${locked || !this.editable || (!picks.includes(a) && picks.length >= 4) ? "disabled" : ""}
+      parts.push(`<section class="rpb-sec rpb-boost-sec">${head(picks.length >= 4 ? "done" : "todo", BOOST_ICON, t("Level.Boosts", { n: picks.length }))}<div class="rpb-boostrow">${ATTRS.map(a =>
+        `<button type="button" class="${picks.includes(a) ? "on" : ""}" data-a="boost" data-row="lv-${lv}" data-attr="${a}" ${!this.editable || (!picks.includes(a) && picks.length >= 4) ? "disabled" : ""}
           data-tooltip="${esc(`${attrLabel(a)} ${signed(before[a])} → ${signed(after.mods[a])}${after.partial[a] ? " (½)" : ""}`)}">
           <span class="nm"><b>${esc(attrLabel(a))}</b><em>${signed(after.mods[a])}</em></span>${this.boostPips(before[a], after.mods[a], !!after.partial[a], picks.includes(a))}</button>`).join("")}</div>
         <p class="rpb-hint">${t("Level.BoostHint")}</p></section>`);
@@ -754,13 +834,12 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         actions = `<div class="rpb-actions"><button type="button" class="primary" data-a="apply" data-mode="next"><i class="fa-solid fa-angles-up"></i> ${t("Level.RaiseApply", { level: lv })}</button></div>`;
       }
     }
-    const sub = locked ? `<small class="rpb-dim"><i class="fa-solid fa-lock"></i> ${t("Locked.Short")}</small>`
+    const sub = past ? `<span class="sub">${t("Edit.OnSheet")}</span>`
       : plan.base === "sheet" && plan.sheet ? `<span class="sub">${t("Level.SubPlan", { level: plan.sheet.level })}</span>` : "";
-    const sum = !locked && todo.length ? `<div class="rpb-lvsum">${todo.map(([ok, text]) => `<span class="${ok ? "ok" : "open"}"><i class="fa-${ok ? "solid fa-check" : "regular fa-circle"}"></i> ${esc(text)}</span>`).join("")}</div>` : "";
+    const sum = todo.length ? `<div class="rpb-lvsum">${todo.map(([ok, text]) => `<span class="${ok ? "ok" : "open"}"><i class="fa-${ok ? "solid fa-check" : "regular fa-circle"}"></i> ${esc(text)}</span>`).join("")}</div>` : "";
     return `<div class="rpb-level">
       <div class="rpb-level-main">
-        <h3><span class="big">Lv ${lv}</span> ${sub}
-          ${this.unlockButton(plan, lv)}</h3>
+        <h3><span class="big">Lv ${lv}</span> ${sub}</h3>
         ${sum}
         ${parts.join("")}
         ${actions}
@@ -1137,7 +1216,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const stepOf = k => (k === "heritage" ? "ancestry" : k === "class2" ? "class" : k);
     const subOf = k => (k === "class2" ? ` data-sub="class2"` : "");
     const abc = keys.map(k => plan[k]
-      ? `<button type="button" class="rpb-card" data-a="step" data-step="${stepOf(k)}"${subOf(k)}><img src="${esc(plan[k].img)}" alt=""><div><small>${t(`Step.${STEP_KEY[k]}`)}</small><b>${esc(plan[k].name)}</b></div></button>`
+      ? `<button type="button" class="rpb-card" data-a="step" data-step="${stepOf(k)}"${subOf(k)}><img src="${esc(plan[k].img)}" alt=""><div><small>${t(`Step.${STEP_KEY[k]}`)}</small><b>${nameHtml(plan[k].name)}</b></div></button>`
       : `<button type="button" class="rpb-card empty" data-a="step" data-step="${stepOf(k)}"${subOf(k)}><i class="fa-solid fa-plus"></i><div><small>${t(`Step.${STEP_KEY[k]}`)}</small><b>${t("Overview.NotChosen")}</b></div></button>`).join("");
     let action = "";
     if (isNew) {
@@ -1151,12 +1230,15 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         ${activePlanId(this.actor) !== plan.id ? `<button type="button" data-a="plan-active"><i class="fa-solid fa-star"></i> ${t("Plan.MakeActive")}</button>` : `<p class="rpb-hint"><i class="fa-solid fa-star"></i> ${t("Plan.ActiveHint")}</p>`}`;
     } else if (plan.base === "free" && this.actor?.isOwner) {
       const may = game.user.isGM || setting("allowRebuild", true);
-      action = `${may ? `<button type="button" class="primary" data-a="rebuild"><i class="fa-solid fa-wand-magic-sparkles"></i> ${t("Plan.Rebuild", { level: this.actor.level })}</button>` : ""}
+      const ready = !openItems(plan, 1, idx).length;
+      action = blankSheet(this.actor) ? `<button type="button" class="primary big" data-a="rebuild" ${ready ? "" : "disabled"}><i class="fa-solid fa-user-plus"></i> ${t("Plan.Fill", { level: this.actor.level })}</button>
+        <p class="rpb-hint">${ready ? t("Plan.FillHint") : t("Overview.CreateNeed")}</p>` : `${may ? `<button type="button" class="primary" data-a="rebuild"><i class="fa-solid fa-wand-magic-sparkles"></i> ${t("Plan.Rebuild", { level: this.actor.level })}</button>` : ""}
         <button type="button" data-a="free-convert" data-tooltip="${esc(t("Plan.ConvertHint"))}"><i class="fa-solid fa-user-pen"></i> ${t("Plan.Convert")}</button>
         <p class="rpb-hint">${t("Plan.FreeNote")}</p>`;
     }
     return `<div class="rpb-overview">
       <div class="col">
+        <h3 class="rpb-page-title"><i class="fa-solid ${STEP_ICON.overview}"></i> ${t("Step.Overview")}</h3>
         <label class="rpb-planname">${t("Overview.PlanName")}<input type="text" data-a="plan-name" value="${esc(plan.name ?? "")}" ${this.editable ? "" : "disabled"}></label>
         ${ident}
         <div class="rpb-cards">${abc}</div>
@@ -1248,8 +1330,8 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const choices = chosenHere ? await this.choicesHtml(doc, plan, uuid) : "";
     const canChoose = this.canChooseNow(uuid);
     const nav = chosenHere && canChoose ? this.nextButtons() : "";
-    // Console: the keys for the list beside the button; a line over the name says where it goes (a feat slot) or what it is
-    const keyhint = lookNow() === "console" && canChoose && !chosenHere && this.element?.querySelector(".rpb-list") ? `<span class="keyhint">${kbd(["Enter"], t("Keys.Choose"))}${kbd(["Space"], t("Keys.Peek"))}</span>` : "";
+    // the keys for the list beside the button; a line over the name says where it goes (a feat slot) or what it is
+    const keyhint = canChoose && !chosenHere && this.element?.querySelector(".rpb-list") ? `<span class="keyhint">${kbd(["Enter"], t("Keys.Choose"))}${kbd(["Space"], t("Keys.Peek"))}</span>` : "";
     const kicker = this.kickerOf(doc);
     const button = canChoose ? (chosenHere
       ? (this.ui.picker?.kind === "spell" ? `<button type="button" class="primary" data-a="choose" data-uuid="${uuid}"><i class="fa-solid fa-minus"></i> ${t("Spells.Remove")}</button>${nav}` : `<button type="button" class="primary" disabled><i class="fa-solid fa-check"></i> ${t("Detail.Chosen")}</button>${nav}`)
@@ -1368,8 +1450,8 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const plan = this.plan;
     if (this.ui.picker?.kind === "spell") return e.type === "spell";
     if (this.ui.picker) return e.type === "feat";
-    if (plan.base === "sheet") return false;
     const step = this.ui.step;
+    if (step !== "deity" && !this.mayRemake(plan)) return false;
     return (step === "ancestry" && ((this.ui.sub === "heritage" && e.type === "heritage") || (this.ui.sub !== "heritage" && e.type === "ancestry")))
       || (step === "background" && e.type === "background") || (step === "class" && e.type === "class" && (this.ui.sub !== "class2" || (dualActive() && uuid !== plan.class?.uuid))) || (step === "deity" && e.type === "deity");
   }
@@ -1588,7 +1670,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const el = ev.target.closest("[data-a]");
     if (!el || el.disabled) return;
     const a = el.dataset.a;
-    if (["search", "f-met", "f-legacy", "f-rarity", "f-boost", "f-flaw", "anc-alt", "ring", "plan-name", "char-name", "notes", "increase", "extra", "choice", "preview-level", "for-user", "f-alltrad", "cast-tradition", "cast-mode", "cast-attr"].includes(a)) return;
+    if (["search", "f-met", "f-legacy", "f-rarity", "f-boost", "f-flaw", "f-book", "f-ap", "anc-alt", "ring", "plan-name", "char-name", "notes", "increase", "extra", "choice", "preview-level", "for-user", "f-alltrad", "cast-tradition", "cast-mode", "cast-attr"].includes(a)) return;
     ev.preventDefault();
     switch (a) {
       case "step":
@@ -1599,6 +1681,8 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         this.ui.limit = 200;
         if (this.ui.step === "ancestry") this.ui.sub = this.plan?.ancestry && !this.plan?.heritage ? "heritage" : "ancestry";
         if (this.ui.step === "class") this.ui.sub = el.dataset.sub === "class2" ? "class2" : "class";
+        // what is chosen there, shown beside the list
+        this.ui.detail = this.plan?.[["ancestry", "class"].includes(this.ui.step) ? this.ui.sub : this.ui.step]?.uuid ?? null;
         if (this.ui.step.startsWith("level-")) this.ui.previewLevel = Math.max(this.ui.previewLevel, Number(this.ui.step.slice(6)));
         this._sameView = false;
         return this.render();
@@ -1614,6 +1698,11 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         this.ui.detail = null;
         return this.render();
       case "plan-menu": return this.planMenu();
+      case "who": {
+        const pick = await pickCharacter({ current: this.actor });
+        return pick ? this.switchTo(pick === "new" ? null : pick) : null;
+      }
+      case "who-new": return this.switchTo(null);
       case "free-convert": return this.convertFree();
       case "rebuild": return this.rebuild();
       case "plan-del": return this.deletePlan();
@@ -1626,15 +1715,13 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       case "choose": return this.choose(el.dataset.uuid);
       case "check": return this.tickSpell(el.dataset.uuid);
       case "to-chat": return this.toChat(el.dataset.uuid);
-      case "unlock": {
-        if (!this.plan.unlocked) {
-          const ok = await rpbDialog.confirm({
-            window: { title: t("Locked.UnlockTitle") }, content: `<p>${t("Locked.UnlockBody", { level: this.plan.sheet?.level ?? 1 })}</p>`, rejectClose: false
-          }).catch(() => false);
-          if (!ok) return;
-        }
-        return this.mutate(p => { p.unlocked = !p.unlocked; });
+      case "edits-drop": {
+        this.plans = this.plans.map(p => (p === this.plan ? { ...dropEdits(p, this.actor), updated: Date.now() } : p));
+        this.saveSoon();
+        return this.render();
       }
+      case "rank":
+        return this.mutate(p => { const to = Number(el.dataset.to); p.skills.ranks[el.dataset.skill] = to; if (p.sheet?.ranks) p.sheet.ranks[el.dataset.skill] = to; });
       case "slot": {
         const id = el.dataset.slot;
         this.ui.picker = { id, group: id.split("-")[0], level: slotLevel(id) };
@@ -1778,6 +1865,13 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       case "f-flaw":
         this.ui.flaw = el.value;
         return this.refreshList();
+      case "f-book": {
+        const f = this.books;
+        f.off = el.checked ? f.off.filter(k => k !== el.dataset.k) : [...new Set([...f.off, el.dataset.k])];
+        el.closest(".chip")?.classList.toggle("on", el.checked);
+        return this.setBooks(f);
+      }
+      case "f-ap": return this.setBooks({ ...this.books, ap: el.value });
       case "f-rarity":
         if (el.checked) this.ui.rarity.add(el.dataset.r); else this.ui.rarity.delete(el.dataset.r);
         el.closest(".chip")?.classList.toggle("on", el.checked);
@@ -1840,20 +1934,22 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   async rebuild() {
     const actor = this.actor;
     const plan = this.plan;
-    if (!actor?.isOwner || plan?.base !== "free" || !(game.user.isGM || setting("allowRebuild", true))) return;
+    const blank = blankSheet(actor);   // an empty sheet is filled, not made over: no permission needed and nothing to lose
+    if (!actor?.isOwner || plan?.base !== "free" || !(game.user.isGM || blank || setting("allowRebuild", true))) return;
     const level = actor.level;
     const loss = rebuildLoss(actor);
     const ok = await rpbDialog.confirm({
-      window: { title: t("Plan.RebuildTitle", { name: plan.name }) },
-      content: `<p>${t("Plan.RebuildBody", { actor: `<b>${esc(actor.name)}</b>`, level })}</p>
+      window: { title: blank ? t("Overview.Create") : t("Plan.RebuildTitle", { name: plan.name }) },
+      content: `${blank ? `<p>${t("Create.Confirm", { name: esc(actor.name), level })}</p>` : `<p>${t("Plan.RebuildBody", { actor: `<b>${esc(actor.name)}</b>`, level })}</p>
         <p><b>${t("Plan.RebuildLose")}:</b> ${esc(t("Plan.RebuildLoseList", { abc: loss.abc.join(", ") || "—", feats: loss.feats, spells: loss.spells }))}</p>
-        <p class="hint">${t("Plan.RebuildKeep")}</p>${pendingHtml(await this.pendingList(plan, level))}<p class="hint">${t("Apply.Prompts")}</p>`,
+        <p class="hint">${t("Plan.RebuildKeep")}</p>`}${pendingHtml(await this.pendingList(plan, level))}<p class="hint">${t("Apply.Prompts")}</p>`,
       rejectClose: false
     }).catch(() => false);
     if (!ok) return;
     try {
       const done = await applyRebuild(actor, plan, { level, progress: msg => ui.notifications.info(msg) });
-      ui.notifications.info(t("Plan.RebuildDone", { name: actor.name, n: done.length }));
+      ui.notifications.info(blank ? t("Create.Done", { name: actor.name }) : t("Plan.RebuildDone", { name: actor.name, n: done.length }));
+      if (blank) actor.sheet?.render(true);
       this.plans = plansOf(actor).map(p => refreshSheetPlan(p, actor));
       this.ui.planId = plan.id;
       this.ui.step = "overview";
@@ -1911,7 +2007,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       ui.notifications.info(t("Create.Working"));
       const actor = await requestActor({ name, img: meta.img || null, tokenImg: meta.tokenImg || null, ring: meta.ring !== false, userId: meta.userId || game.user.id });
       await applyCreation(actor, plan, { level, progress: msg => ui.notifications.info(msg) });
-      if (!game.user.isGM || !meta.userId || meta.userId === game.user.id) await clearDraft();
+      await clearDraft();   // the next "new" starts empty (a GM's too, after making one for a player)
       ui.notifications.info(t("Create.Done", { name: actor.name }));
       this.close();
       actor.sheet?.render(true);
@@ -1930,6 +2026,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const pending = await pendingUpTo(actor, plan, upTo);
     const list = [
       ...(mode === "next" ? [t("Apply.Raised", { level: upTo })] : []),
+      ...pending.swaps.map(x => `${x.key === "pick" ? t("Detail.Choices") : this.partLabel(x.key, plan)}: ${x.from === x.to ? t("Edit.Other", { name: x.to }) : `${x.from ?? t("Edit.None")} → ${x.to ?? t("Edit.None")}`}`),
       ...pending.boosts.map(lv => t("Apply.Boosts", { level: lv })),
       ...pending.skills.map(s => t("Apply.Skill", { skill: skillLabel(s.slug), rank: rankLabel(s.to) })),
       ...pending.feats.map(f => {
@@ -1943,7 +2040,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     if (!list.length) return full ? ui.notifications.warn(full) : ui.notifications.info(t("Apply.Nothing"));
     const ok = await rpbDialog.confirm({
       window: { title: t("Apply.Title", { level: upTo }) },
-      content: `<p>${t("Apply.Body")}</p><ul>${list.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${pendingHtml(await this.pendingList(plan, upTo))}${full ? `<p class="hint">${esc(full)}</p>` : ""}<p class="hint">${t("Apply.Prompts")}</p>`,
+      content: `<p>${t(pending.swaps.length || pending.replace.length || pending.skills.some(s => s.to < s.from) ? "Edit.Body" : "Apply.Body")}</p><ul>${list.map(x => `<li>${esc(x)}</li>`).join("")}</ul>${pending.swaps.some(x => x.key === "class" && x.from !== x.to && x.from) ? `<p class="hint">${t("Edit.ClassKeeps")}</p>` : ""}${pendingHtml(await this.pendingList(plan, upTo))}${full ? `<p class="hint">${esc(full)}</p>` : ""}<p class="hint">${t("Apply.Prompts")}</p>`,
       rejectClose: false
     }).catch(() => false);
     if (!ok) return;
@@ -1958,6 +2055,20 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       ui.notifications.error(`${t("Apply.Failed")} ${err.message ?? err}`);
     }
   }
+}
+
+/** The window title's name part ("— 카르둔") a shade quieter. Foundry writes the title as plain text: done again after each render. */
+function dressTitle(root) {
+  const h = root?.querySelector?.(".window-header .window-title");
+  if (!h || h.querySelector(".rpb-ttl-sub")) return;
+  const text = h.textContent ?? "";
+  const i = text.indexOf(" — ");
+  if (i <= 0) return;
+  const sub = h.ownerDocument.createElement("small");
+  sub.className = "rpb-ttl-sub";
+  sub.textContent = text.slice(i + 1);
+  h.textContent = `${text.slice(0, i)} `;
+  h.append(sub);
 }
 
 function pendingHtml({ lines, asks }) {
@@ -1975,8 +2086,8 @@ export function statsHtml(st) {
   const rank = r => (r ? `<small class="rk r${r}">${esc(rankLabel(r).slice(0, 2))}</small>` : "");
   const line = (label, v, r) => `<div class="stat"><span>${esc(label)}</span><b>${esc(v)}</b>${rank(r)}</div>`;
   const saves = ["fortitude", "reflex", "will"].map(k => line(game.i18n.localize(CONFIG.PF2E.saves?.[k] ?? k), signed(st.saves[k]?.mod ?? 0), st.saves[k]?.rank)).join("");
-  const attrs = ATTRS.map(a => `<div class="attr"><small>${esc(attrLabel(a))}</small><b>${signed(st.attrs[a])}</b></div>`).join("");
-  const skills = skillSlugs().filter(s => (st.skills[s]?.rank ?? 0) > 0).map(s => `<span class="sk r${st.skills[s].rank}">${esc(skillLabel(s))} ${signed(st.skills[s].mod)}</span>`).join("");
+  const attrs = ATTRS.map(a => `<div class="attr"><small data-tooltip="${esc(attrLabel(a))}">${esc(attrLabel(a))}</small><b>${signed(st.attrs[a])}</b></div>`).join("");
+  const skills = skillSlugs().filter(s => (st.skills[s]?.rank ?? 0) > 0).map(s => `<span class="sk r${st.skills[s].rank}">${esc(skillLabel(s))} <em>${signed(st.skills[s].mod)}</em></span>`).join("");
   return `<div class="rpb-statgrid">
       ${line(t("Stat.HP"), st.hp)}${line(t("Stat.AC"), st.ac)}${line(game.i18n.localize("PF2E.PerceptionLabel"), signed(st.perception?.mod ?? 0), st.perception?.rank)}
       ${saves}${st.classDC ? line(t("Stat.ClassDC"), st.classDC) : ""}${st.speed ? line(t("Stat.Speed"), st.speed) : ""}
@@ -2009,11 +2120,11 @@ function alignmentHtml(entry) {
   return alignment ? `<span class="rpb-alignment ${alignment.axis}" data-tooltip="${esc(t("DeityAlignment.Hint", { alignment: alignment.code }))}">${esc(t(`DeityAlignment.${alignment.axis}`))}</span>` : "";
 }
 
-export function openBuilder(actor = null) {
+export function openBuilder(actor = null, { position = null } = {}) {
   const key = actor?.id ?? "new";
   const existing = open.get(key);
   if (existing?.rendered) { existing.bringToFront?.(); return existing; }
-  const app = new BuilderApp({ actor });
+  const app = new BuilderApp({ actor, position });
   open.set(key, app);
   app.render(true);
   return app;

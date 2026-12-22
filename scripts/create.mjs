@@ -13,6 +13,23 @@ export function charactersOf(user) {
     && (a.getFlag(MID, "createdBy") === user.id || user.character?.id === a.id));
 }
 
+/**
+ * The characters a user would call their own: the one assigned to them, ones made for them here, and ones the GM made them an owner of by name
+ * (access everyone has by default doesn't count). A GM: every character a player owns, else all. The assigned one first, then by name.
+ */
+export function charactersFor(user = game.user) {
+  const all = game.actors.filter(a => a.type === "character");
+  const byName = (a, b) => (b.id === user.character?.id) - (a.id === user.character?.id) || a.name.localeCompare(b.name, game.i18n.lang);
+  if (user.isGM) { const pcs = all.filter(a => a.hasPlayerOwner); return (pcs.length ? pcs : all).sort(byName); }
+  const OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+  return all.filter(a => a.isOwner && (a.id === user.character?.id || a.getFlag(MID, "createdBy") === user.id || (a.ownership?.[user.id] ?? 0) >= OWNER)).sort(byName);
+}
+
+/** A character sheet nothing was put on yet (a GM's empty actor for a player). */
+export function blankSheet(actor) {
+  return !!actor && !actor.ancestry && !actor.heritage && !actor.background && !actor.class && !(actor.itemTypes?.feat?.length);
+}
+
 export function creationLimit() {
   return Math.max(0, Number(setting("charactersPerPlayer", 1)) || 0);
 }

@@ -1,10 +1,12 @@
 import { ATTRS, MID, randomId, setting, skillSlugs, sourceIdOf } from "./util.mjs";
 import { firstClassItem, secondClassItem, slotFromLocation } from "./dualclass.mjs";
 import { cachedIndex, resolveEntry } from "./data.mjs";
+import { edited, keptEdits } from "./edits.mjs";
 
 /*
  * A plan is one build, level 1–20: { id, name, base: "free"|"sheet", updated, ancestry, heritage, background, class (refs { uuid, name, img, slug }), class2|null, notes,
  * boosts: { ancestry: { alt, slots, altPicks }, background, classKey, classKey2, levels: { "1"|"5"|"10"|"15"|"20": [..] } }, skills: { trained, increases: { lvl: slug }, extra }, feats: { "<group>-<level>": ref },
+ * skills.ranks: { slug: rank } ranks changed on the sheet, edits: [keys] what else a sheet plan changed of what the sheet has (edits.mjs),
  * choices: { [item uuid with "." → "~"]: { [rule index]: value, _slug } }, spells: { casting, byLevel: { lvl: [ref] }, grants: { "<slug>|<n>": [ref] } }, sheet: { level, settled, ranks }|null }.
  * sheet.settled: the level up to which the sheet's own choices are final for the plan (set when the plan is read off the sheet or applied to it). A level the sheet reaches after that without the builder keeps the plan's picks until they are applied.
  * base "sheet" follows the character (what comes after its level is planned; level-up applies it); "free" is a what-if build. Plans live on the actor flags, or on the user as a draft.
@@ -15,11 +17,12 @@ export function newPlan(name = "", base = "free") {
     id: randomId(), name, base, updated: Date.now(),
     ancestry: null, heritage: null, background: null, class: null, class2: null, deity: null,
     boosts: { ancestry: { alt: false, slots: {}, altPicks: [] }, background: {}, classKey: null, classKey2: null, levels: {} },
-    skills: { trained: [], increases: {}, extra: {} },
+    skills: { trained: [], increases: {}, extra: {}, ranks: {} },
     feats: {},
     choices: {},
     spells: { casting: null, byLevel: {}, grants: {} },
     sheet: null,
+    edits: [],
     notes: ""
   };
 }
@@ -37,6 +40,8 @@ export function normalizePlan(p) {
   out.skills.trained ??= [];
   out.skills.increases ??= {};
   out.skills.extra ??= {};
+  out.skills.ranks ??= {};
+  if (!Array.isArray(out.edits)) out.edits = [];
   out.feats ??= {};
   out.choices = fixChoices(out.choices);
   out.spells ??= { casting: null, byLevel: {} };
@@ -181,6 +186,16 @@ export function planFromActor(actor, name) {
     if (!loc || !/^[a-z]+2?-\d+$/.test(loc)) continue;
     p.feats[loc] = refFromItem(feat);
   }
+  // what the items on the sheet were answered (one of a kind only: two of the same feat share a key)
+  const seen = new Set();
+  for (const item of [actor.ancestry, actor.heritage, actor.background, first, second, ...(actor.itemTypes?.feat ?? [])]) {
+    const rules = item?._source?.system?.rules;
+    if (!Array.isArray(rules) || !rules.some(r => r?.key === "ChoiceSet")) continue;
+    const ref = refFromItem(item);
+    if (seen.has(ref.uuid)) { delete p.choices[enc(ref.uuid)]; continue; }
+    seen.add(ref.uuid);
+    rules.forEach((r, i) => { if (r?.key === "ChoiceSet" && ["string", "number"].includes(typeof r.selection) && r.selection !== "") setPick(p, ref.uuid, i, r.selection, ref.slug); });
+  }
   const ranks = {};
   for (const slug of skillSlugs()) ranks[slug] = Number(actor.skills?.[slug]?.rank ?? actor.system?.skills?.[slug]?.rank ?? 0) || 0;
   const mods = Object.fromEntries(ATTRS.map(a => [a, Number(actor.system?.abilities?.[a]?.mod ?? 0) || 0]));
@@ -188,7 +203,7 @@ export function planFromActor(actor, name) {
   return p;
 }
 
-/** Refresh the read-only part of a sheet plan (the character may have changed since). */
+/** Bring a sheet plan up to date with the character: all of it that is on the sheet, but for what the plan changes there (plan.edits). */
 export function refreshSheetPlan(plan, actor) {
   if (plan.base !== "sheet" || !actor) return plan;
   const fresh = planFromActor(actor, plan.name);
@@ -197,26 +212,30 @@ export function refreshSheetPlan(plan, actor) {
   // what the plan had ready for them stays, wherever the sheet has nothing in its place, so the level-up card and "apply" can still put it on.
   const prev = Number(plan.sheet?.settled ?? plan.sheet?.level);
   const settled = Math.max(0, Math.min(level, Number.isFinite(prev) ? prev : level));
-  // Unlocked: the plan's own picks for levels the sheet already has are kept too (and win over the sheet).
-  const keep = lv => plan.unlocked || Number(lv) > level;
-  const reached = lv => !plan.unlocked && Number(lv) > settled && Number(lv) <= level;
+  plan = { ...plan, edits: keptEdits(plan, fresh) };
+  const mine = key => edited(plan, key);
+  const keep = (lv, key) => Number(lv) > level || mine(key);
+  const reached = lv => Number(lv) > settled && Number(lv) <= level;
   const lvOf = slot => slot.split("-").pop();
   const picks = list => (Array.isArray(list) ? list.filter(a => ATTRS.includes(a)) : []);
   const gab = !!game.pf2e?.settings?.variants?.gab;
-  const keepFeats = Object.fromEntries(Object.entries(plan.feats).filter(([slot]) => keep(lvOf(slot)) || (reached(lvOf(slot)) && !fresh.feats[slot])));
-  const keepInc = Object.fromEntries(Object.entries(plan.skills.increases).filter(([lv]) => keep(lv) || reached(lv)));
-  const keepExtra = Object.fromEntries(Object.entries(plan.skills.extra ?? {}).filter(([lv]) => keep(lv) || reached(lv)));
-  const keepBoosts = Object.fromEntries(Object.entries(plan.boosts.levels).filter(([lv, list]) => keep(lv) || (!gab && reached(lv) && picks(list).length > picks(fresh.boosts.levels[lv]).length)));
-  // Gradual boosts: a group the sheet is partway through keeps the sheet's first picks, then the plan's. A level reached but not settled: the sheet's pick, else the plan's.
-  if (!plan.unlocked && gab) {
+  const keepFeats = Object.fromEntries(Object.entries(plan.feats).filter(([slot]) => keep(lvOf(slot), slot) || (reached(lvOf(slot)) && !fresh.feats[slot])));
+  const keepInc = Object.fromEntries(Object.entries(plan.skills.increases).filter(([lv]) => keep(lv, `inc-${lv}`) || reached(lv)));
+  const keepExtra = Object.fromEntries(Object.entries(plan.skills.extra ?? {}).filter(([lv]) => keep(lv, `extra-${lv}`) || reached(lv)));
+  const keepBoosts = Object.fromEntries(Object.entries(plan.boosts.levels).filter(([lv, list]) => keep(lv, gab && Number(lv) > 1 ? "" : `lv-${lv}`) || (!gab && reached(lv) && picks(list).length > picks(fresh.boosts.levels[lv]).length)));
+  // Gradual boosts: a group the sheet is partway through keeps the sheet's first picks (but a level changed here), then the plan's. A level reached but not settled: the sheet's pick, else the plan's.
+  if (gab) {
     for (const [g, list] of Object.entries(plan.boosts.levels)) {
-      if (!Array.isArray(list) || !(Number(g) > settled)) continue;
+      const own = i => Number(g) > 1 && mine(`lv-${g - 3 + i}`);
+      if (!Array.isArray(list) || !(Number(g) > settled || [0, 1, 2, 3].some(own))) continue;
+      if (Number(g) === 1 && mine("lv-1")) continue;
       const n = 4 - Math.max(0, Math.min(4, Number(g) - level));       // the group's levels the sheet has reached
       const done = 4 - Math.max(0, Math.min(4, Number(g) - settled));  // … and those settled
       if (n <= 0) continue;
       const onSheet = fresh.boosts.levels[g] ?? [];
       const head = [];
       for (let i = 0; i < n; i++) {
+        if (own(i)) { head.push(ATTRS.includes(list[i]) && !head.includes(list[i]) ? list[i] : null); continue; }
         const mine = i >= done ? list[i] : null;
         head.push(ATTRS.includes(onSheet[i]) ? onSheet[i] : ATTRS.includes(mine) && !onSheet.includes(mine) && !head.includes(mine) ? mine : null);
       }
@@ -225,17 +244,31 @@ export function refreshSheetPlan(plan, actor) {
       keepBoosts[g] = merged;
     }
   }
-  return normalizePlan({
+  const own = (part, ...keys) => (keys.some(mine) ? plan : fresh)[part];
+  const boost = (part, ...keys) => (keys.some(mine) ? plan : fresh).boosts[part];
+  const ranks = Object.fromEntries(Object.entries(plan.skills.ranks ?? {}).filter(([s, r]) => s in fresh.sheet.ranks && Number(r) !== fresh.sheet.ranks[s]));
+  // answers: the sheet's for its items, unless changed here or wanted by the same item in a later slot
+  const later = new Set(Object.entries(plan.feats).filter(([slot, ref]) => ref && Number(lvOf(slot)) > level).map(([, ref]) => enc(ref.uuid)));
+  const onSheet = Object.fromEntries(Object.entries(fresh.choices).filter(([k]) => !mine(`pick-${k}`) && !later.has(k)));
+  const out = normalizePlan({
     ...plan,
-    ancestry: fresh.ancestry, heritage: fresh.heritage, background: fresh.background, class: fresh.class, class2: fresh.class2, deity: fresh.deity,
-    boosts: { ...fresh.boosts, levels: { ...fresh.boosts.levels, ...keepBoosts } },
+    ancestry: own("ancestry", "ancestry"), heritage: own("heritage", "heritage"), background: own("background", "background"),
+    class: own("class", "class"), class2: own("class2", "class2"), deity: own("deity", "deity"),
+    boosts: {
+      ancestry: boost("ancestry", "ancestry", "anc-boosts"), background: boost("background", "background", "bg-boosts"),
+      classKey: boost("classKey", "class", "class-key"), classKey2: boost("classKey2", "class2", "class2-key"),
+      levels: { ...fresh.boosts.levels, ...keepBoosts }
+    },
     feats: { ...fresh.feats, ...keepFeats },
-    skills: { trained: plan.skills.trained, increases: keepInc, extra: keepExtra },
-    sheet: { ...fresh.sheet, settled }
+    skills: { trained: plan.skills.trained, increases: keepInc, extra: keepExtra, ranks },
+    choices: { ...plan.choices, ...onSheet },
+    sheet: { ...fresh.sheet, ranks: { ...fresh.sheet.ranks, ...ranks }, settled }
   });
+  delete out.unlocked;
+  return out;
 }
 
-/** Is this part of the plan fixed by the sheet (not editable here)? */
-export function lockedAt(plan, level) {
-  return plan.base === "sheet" && !!plan.sheet && !plan.unlocked && level <= plan.sheet.level;
+/** Nothing of the sheet changed any more. */
+export function dropEdits(plan, actor) {
+  return refreshSheetPlan({ ...plan, unlocked: false, edits: [], skills: { ...plan.skills, ranks: {} } }, actor);
 }

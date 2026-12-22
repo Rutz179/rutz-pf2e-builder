@@ -5,14 +5,15 @@ import { classEntryOf, pendingGranted, placeArchetypeSlots, placeClassSpells, wi
 import { syncInnate } from "./innate.mjs";
 import { getDoc, loadIndex } from "./data.mjs";
 import { boostsUpTo, skillRanks, skippedSkillPicks, slotLevel } from "./rules.mjs";
-import { abcSources, itemSource, lores } from "./sources.mjs";
-import { planFromActor, plansOf, refreshSheetPlan, savePlans } from "./plan.mjs";
+import { abcSources, itemSource, lores, withAncestryBoosts, withBackgroundBoosts } from "./sources.mjs";
+import { decodeChoiceKey, dropEdits, planFromActor, plansOf, refreshSheetPlan, savePlans } from "./plan.mjs";
+import { boostsEdited, edited, itemsToSwap } from "./edits.mjs";
 import { answering } from "./choices.mjs";
-import { armSecondClass, dualActive, slotInUse, slotLocation } from "./dualclass.mjs";
+import { armSecondClass, dualActive, firstClassItem, secondClassItem, slotInUse, slotLocation } from "./dualclass.mjs";
 
 /*
  * Putting a plan on a real character. applyCreation: a new character (level, boosts, ranks, then ancestry → heritage → background → class, lores, feats). applyRebuild: a respec; everything build-made is taken off, then the plan goes on (gear, coins, effects stay).
- * applyUpTo: an existing character reaching a level gets the boosts, increases and feats the sheet lacks; nothing on the sheet is replaced.
+ * applyUpTo: an existing character gets the boosts, increases and feats the sheet lacks up to a level, and what the plan changes of what is there (plan.edits, plan.skills.ranks); nothing else on the sheet is touched.
  */
 
 async function createOne(actor, src) {
@@ -121,13 +122,98 @@ function castingOf(plan, idx) {
 }
 
 /** Feats of slots from..to that the character does not have in that slot yet. */
-/** A feat on the sheet in this slot that the (unlocked) plan wants changed. */
+/** A feat on the sheet in this slot that the plan changes: another feat, or the same with other answers. */
 function replacedIn(actor, plan, slot, ref) {
-  if (!plan.unlocked || !ref) return null;
+  if (!ref || !(edited(plan, slot) || edited(plan, pickKey(ref.uuid)))) return null;
   const cur = actor.itemTypes.feat.find(f => f.system?.location === slotLocation(slot, plan));
   if (!cur) return null;
-  const src = sourceIdOf(cur);
-  return src === ref.uuid || cur.slug === ref.slug ? null : cur;
+  const isIt = sourceIdOf(cur) === ref.uuid || (!!cur.slug && cur.slug === ref.slug);
+  return isIt && !edited(plan, pickKey(ref.uuid)) ? null : cur;
+}
+
+const pickKey = uuid => `pick-${String(uuid).replace(/\./g, "~")}`;
+const sheetItem = (actor, key) => ({ class: () => firstClassItem(actor), class2: () => secondClassItem(actor), deity: () => actor.itemTypes?.deity?.[0] }[key] ?? (() => actor[key]))() ?? null;
+
+/** Feats that aren't in a slot (class features) whose questions were answered anew: taken off and put on again. */
+function reanswered(actor, plan) {
+  const slots = new Set(Object.keys(plan.feats).map(s => slotLocation(s, plan)));
+  return (plan.edits ?? []).filter(k => k.startsWith("pick-")).map(k => decodeChoiceKey(k.slice(5)))
+    .map(uuid => ({ uuid, item: (actor.itemTypes?.feat ?? []).find(f => sourceIdOf(f) === uuid || (f.slug && f.slug === plan.choices?.[pickKey(uuid).slice(5)]?._slug)) }))
+    .filter(x => x.item && !slots.has(x.item.system?.location) && !x.item.flags?.pf2e?.grantedBy);
+}
+
+/** The changes to what the sheet's base items are and hold, as { key, from, to } (to null: taken off; from === to: other choices on the same item). */
+export function pendingSwaps(actor, plan) {
+  if (plan.base !== "sheet") return [];
+  const fresh = planFromActor(actor, "");
+  const swaps = itemsToSwap(plan, fresh);
+  const out = swaps.map(k => ({ key: k, from: fresh[k]?.name ?? null, to: plan[k]?.name ?? null }));
+  for (const [k, item] of [["anc-boosts", "ancestry"], ["bg-boosts", "background"], ["class-key", "class"], ["class2-key", "class2"]]) {
+    if (edited(plan, k) && !swaps.includes(item) && plan[item]) out.push({ key: k, from: plan[item].name, to: plan[item].name });
+  }
+  for (const { item } of reanswered(actor, plan)) out.push({ key: "pick", from: item.name, to: item.name });
+  return out;
+}
+
+/** Take an item off with what came with it (class features, the background's lore while it is only trained). PF2e also takes away what those granted; what is already gone is skipped. */
+async function takeOff(actor, items) {
+  const ids = new Set();
+  for (const it of items) {
+    ids.add(it.id);
+    for (const i of actor.items) if (i.type === "feat" && i.system?.location === it.id) ids.add(i.id);
+    if (it.type === "background") for (const l of actor.itemTypes?.lore ?? []) if ((it.system?.trainedSkills?.lore ?? []).includes(l.name) && Number(l.system?.proficient?.value ?? 0) <= 1) ids.add(l.id);
+  }
+  const have = [...ids].filter(id => actor.items.has(id));
+  if (have.length) await actor.deleteEmbeddedDocuments("Item", have);
+}
+
+/** Put the plan's changes to the base items on the sheet. */
+async function swapItems(actor, plan) {
+  const done = [];
+  const pending = pendingSwaps(actor, plan);
+  if (!pending.length) return done;
+  let keys = pending.map(p => p.key).filter(k => k in plan);
+  // Dual Class Items: a new first class takes the second off with it, so both go on again
+  if (dualActive() && plan.class2 && keys.includes("class")) keys = [...new Set([...keys, "class2"])];
+  const features = reanswered(actor, plan);
+  // the new items are read first: one that can't be read leaves the sheet's in place
+  const sources = (await abcSources(plan)).filter(x => keys.includes(x.key));
+  for (const k of keys.filter(k => plan[k] && !sources.some(x => x.key === k))) done.push(`⚠ ${plan[k].name}`);
+  keys = keys.filter(k => !plan[k] || sources.some(x => x.key === k));
+  await takeOff(actor, keys.map(k => sheetItem(actor, k)).filter(Boolean));
+  for (const { key, src } of sources) {
+    if (key === "class2") armSecondClass(actor);
+    await createOne(actor, src);
+  }
+  if (keys.includes("background")) {
+    const have = new Set(actor.itemTypes.lore.map(l => l.name));
+    const add = (actor.background?.system?.trainedSkills?.lore ?? []).filter(n => n && !have.has(n)).map(name => ({ type: "lore", name, system: { proficient: { value: 1 } } }));
+    if (add.length) await actor.createEmbeddedDocuments("Item", add);
+  }
+  // the same item with other boosts or another key attribute
+  const updates = [];
+  if (edited(plan, "anc-boosts") && !keys.includes("ancestry") && actor.ancestry) {
+    const src = withAncestryBoosts(actor.ancestry.toObject(), plan);
+    const alt = src.system.alternateAncestryBoosts;
+    const had = Array.isArray(actor.ancestry._source?.system?.alternateAncestryBoosts);
+    updates.push({ _id: actor.ancestry.id, "system.boosts": src.system.boosts, ...(alt ? { "system.alternateAncestryBoosts": alt } : had ? { "system.-=alternateAncestryBoosts": null } : {}) });
+  }
+  if (edited(plan, "bg-boosts") && !keys.includes("background") && actor.background) updates.push({ _id: actor.background.id, "system.boosts": withBackgroundBoosts(actor.background.toObject(), plan).system.boosts });
+  for (const [k, item, pick] of [["class-key", "class", "classKey"], ["class2-key", "class2", "classKey2"]]) {
+    const it = edited(plan, k) && !keys.includes(item) ? sheetItem(actor, item) : null;
+    if (it) updates.push({ _id: it.id, "system.keyAbility.selected": plan.boosts[pick] ?? null });
+  }
+  if (updates.length) await actor.updateEmbeddedDocuments("Item", updates);
+  for (const { uuid, item } of features) {
+    if (!actor.items.has(item.id)) continue;   // went with its class
+    const doc = await getDoc(uuid);
+    if (!doc) { done.push(`⚠ ${item.name}`); continue; }
+    const src = itemSource(doc, plan, { location: item.system?.location ?? null, key: uuid });   // read before the old one goes
+    if (item._source?.system?.level) src.system.level = { ...item._source.system.level };
+    await takeOff(actor, [item]);
+    await createOne(actor, src);
+  }
+  return [...done, ...pending.map(p => p.to ?? t("Apply.Removed", { name: p.from }))];
 }
 
 async function placeFeats(actor, plan, from, to) {
@@ -137,7 +223,7 @@ async function placeFeats(actor, plan, from, to) {
     .sort((a, b) => slotLevel(a[0]) - slotLevel(b[0]));
   for (const [slot, ref] of slots) {
     const old = replacedIn(actor, plan, slot, ref);
-    if (old) {
+    if (old && await getDoc(ref.uuid)) {   // (one that can't be read leaves the sheet's in place)
       await old.delete();
       done.push(t("Apply.Replaced", { old: old.name }));
       occupied.delete(slotLocation(slot, plan));
@@ -190,7 +276,7 @@ async function placeSpells(actor, plan, from, to) {
 /** After a change on the sheet: the plan follows the sheet again, the rest of it is kept. */
 async function rememberPlan(actor, plan) {
   const plans = plansOf(actor);
-  const fresh = plan.base === "sheet" ? refreshSheetPlan(plan, actor) : refreshSheetPlan({ ...planFromActor(actor, plan.name), id: plan.id, feats: plan.feats, skills: plan.skills, boosts: { ...plan.boosts }, choices: plan.choices, spells: plan.spells, notes: plan.notes }, actor);
+  const fresh = plan.base === "sheet" ? dropEdits(plan, actor) : refreshSheetPlan({ ...planFromActor(actor, plan.name), id: plan.id, feats: plan.feats, skills: plan.skills, boosts: { ...plan.boosts }, choices: plan.choices, spells: plan.spells, notes: plan.notes }, actor);
   // applied from here: the sheet's level is settled, the plan's picks start after it
   if (fresh.sheet) fresh.sheet.settled = fresh.sheet.level;
   fresh.updated = Date.now();
@@ -204,16 +290,16 @@ async function rememberPlan(actor, plan) {
 /** What applyUpTo would do, without doing it (for the confirmation and the level-up card). */
 export async function pendingUpTo(actor, plan, upTo) {
   const idx = await loadIndex();
-  const out = { boosts: [], skills: [], feats: [] };
+  const out = { swaps: pendingSwaps(actor, plan), boosts: [], skills: [], feats: [] };
   const src = actor._source.system;
   for (const [lv, list] of Object.entries(boostsUpTo(plan, upTo))) {
     const cur = src.build?.attributes?.boosts?.[lv] ?? [];
-    if (list.length && (cur.length < list.length || (plan.unlocked && [...cur].sort().join() !== [...list].sort().join()))) out.boosts.push(Number(lv));
+    if (list.length && (cur.length < list.length || (boostsEdited(plan, lv) && cur.join() !== list.join()))) out.boosts.push(Number(lv));
   }
   const ranks = skillRanks(plan, upTo, idx);
   for (const [k, r] of Object.entries(ranks)) {
     const eff = Number(actor.skills?.[k]?.rank ?? src.skills?.[k]?.rank ?? 0);
-    if (r > eff) out.skills.push({ slug: k, from: eff, to: r });
+    if (r > eff || (r < eff && k in (plan.skills.ranks ?? {}))) out.skills.push({ slug: k, from: eff, to: r });
   }
   // picks for levels on the sheet that don't go on: the sheet already has every increase its level gives
   out.skipped = skippedSkillPicks(plan, upTo, idx);
@@ -229,7 +315,7 @@ export async function pendingUpTo(actor, plan, upTo) {
   out.spells = plan.spells?.casting?.tradition ? Object.entries(plan.spells.byLevel ?? {}).filter(([lv]) => Number(lv) <= upTo).flatMap(([, l]) => l).filter(r => r && !have.has(r.uuid)) : [];
   // innate spells and focus / familiar picks for what the sheet already has
   out.grants = await pendingGranted(actor, plan);
-  out.empty = !out.replace.length && !out.boosts.length && !out.skills.length && !out.feats.length && !out.spells.length && !out.grants.length;
+  out.empty = !out.swaps.length && !out.replace.length && !out.boosts.length && !out.skills.length && !out.feats.length && !out.spells.length && !out.grants.length;
   return out;
 }
 
@@ -245,11 +331,12 @@ async function upToLevel(actor, plan, upTo, { raiseLevel = false } = {}) {
     await actor.update({ "system.details.level.value": upTo }, { rpbApply: true });
     done.push(t("Apply.Raised", { level: upTo }));
   }
+  if (plan.base === "sheet") done.push(...await swapItems(actor, plan));
   const src = actor._source.system;
   const update = {};
   for (const [lv, list] of Object.entries(boostsUpTo(plan, upTo))) {
     const cur = src.build?.attributes?.boosts?.[lv] ?? [];
-    if (list.length && (cur.length < list.length || (plan.unlocked && [...cur].sort().join() !== [...list].sort().join()))) {
+    if (list.length && (cur.length < list.length || (boostsEdited(plan, lv) && cur.join() !== list.join()))) {
       update[`system.build.attributes.boosts.${lv}`] = list;
       done.push(t("Apply.Boosts", { level: lv }));
     }
@@ -257,7 +344,7 @@ async function upToLevel(actor, plan, upTo, { raiseLevel = false } = {}) {
   const ranks = skillRanks(plan, upTo, idx);
   for (const [k, r] of Object.entries(ranks)) {
     const eff = Number(actor.skills?.[k]?.rank ?? src.skills?.[k]?.rank ?? 0);
-    if (r > eff) {
+    if (r > eff || (r < eff && k in (plan.skills.ranks ?? {}))) {
       update[`system.skills.${k}.rank`] = r;
       done.push(t("Apply.Skill", { skill: actor.skills?.[k]?.label ?? k, rank: game.i18n.localize(`PF2E.ProficiencyLevel${r}`) }));
     }

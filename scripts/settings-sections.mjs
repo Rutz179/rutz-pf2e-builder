@@ -3,8 +3,9 @@ import { PackChooser } from "./ui/packs.mjs";
 import { wear } from "./look.mjs";
 
 /*
- * The builder's settings window. Foundry's list holds one button (registerMenu "config"); every setting is config: false and lives here in four tabs (the last, "look", is each computer's own), with a heading over each group; "menu:packs" is a row opening the compendium chooser.
- * A change saves at once through game.settings.set; players see only client-scope settings (the "look" tab: the builder's look and tone on their computer).
+ * The builder's settings window. Foundry's list holds one button (registerMenu "config"); every setting is config: false and lives here in three tabs,
+ * with a heading over each group; "menu:packs" is a row opening the compendium chooser.
+ * A change saves at once through game.settings.set; players see only client-scope settings (none at present: the window is the GM's).
  */
 
 /** [tab, [[section, [keys]]]] — every named setting is in exactly one row (or on INTERNAL). */
@@ -20,14 +21,11 @@ export const LAYOUT = [
   ]],
   ["data", [
     ["Data", ["menu:packs", "translationModule", "translationUrl"]]
-  ]],
-  ["look", [
-    ["Look", ["look", "tone"]]
   ]]
 ];
 
 /** Settings with no row: kept by other windows or plainly internal (packs: the legacy typed list, read by the pack chooser). */
-export const INTERNAL = ["packs", "packRules", "homebrewCasting", "worldItems", "translationNoticeSeen"];
+export const INTERNAL = ["packs", "packRules", "homebrewCasting", "worldItems", "translationNoticeSeen", "books", "theme"];
 
 /** Buttons inside the window that open another window. */
 const MENUS = {
@@ -187,10 +185,10 @@ export class BuilderSettings extends foundry.applications.api.ApplicationV2 {
   }
 }
 
-/** The settings window on its "look" tab (the builder window's header menu opens it). */
-export function openLookSettings() {
+/** The settings window (the builder window's header menu opens it, for a GM). */
+export function openSettings(tab = null) {
   const win = new BuilderSettings();
-  win.tab = "look";
+  if (tab) win.tab = tab;
   win.render({ force: true });
   try { win.bringToFront?.(); } catch (_) { /* nothing to do */ }
   return win;

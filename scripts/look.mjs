@@ -1,120 +1,92 @@
-import { MID, setting, t } from "./util.mjs";
+import { MID, setting } from "./util.mjs";
 
 /*
- * The builder's two looks, chosen on each computer (client settings "look" and "tone"):
- *  - console (콘솔, default): SUIT-based "RPB Console Sans", dense rows, a search box in the top bar, number keys (keys.mjs);
- *  - codex (서재): Noto Serif KR for names and reading, Noto Sans KR for controls, hairlines, a contents page.
- * Each has a dark and a light tone; "auto" follows Foundry's own colour scheme (core uiConfig; "" = the browser's).
- * Every window and dialog of the module wears it: class "rpb-ui" + data-rpb-look / data-rpb-tone on the frame
- * (styles/builder.css paints by them). A look's fonts are loaded the first time it is worn (fonts/<look>.css).
+ * The builder's look: one layout (20261219) in three themes, each dark and light, chosen on each computer (client setting "theme", the palette
+ * button in the title line: ui/theme-menu.mjs):
+ *  - console (콘솔, default): violet on near-black, "RPB Console Sans" (a SUIT subset);
+ *  - codex (서재): oxblood, Noto Serif KR for names and reading, Noto Sans KR for controls;
+ *  - classic (클래식): warm brown and gold; Gowun Batang with PF2e-KR on, else Foundry's own font.
+ * Every window and dialog of the module wears it: class "rpb-ui" and data-rpb-theme on the frame (styles/builder.css paints by them), and Foundry's own
+ * light or dark theme class, so Foundry's controls inside (checkboxes, scrollbars, header buttons) match it. A theme's fonts are loaded the first time
+ * it is worn (fonts/<theme>.css). data-rpb-kr: PF2e-KR (Rutz's Korean translation) is on. Chat cards take the face only (the chat keeps its colours).
  */
 
-export const LOOKS = ["console", "codex"];
-export const TONES = ["auto", "light", "dark"];
-export const DEFAULT_LOOK = "console";
-const FONT_CSS = { console: "../fonts/console.css", codex: "../fonts/codex.css" };
+/** Per theme: its font sheet and its swatches (ground, accent), dark then light. A stored theme is its name, "-light" after it for the light one. */
+export const THEMES = {
+  console: { fonts: "../fonts/console.css", dark: ["#0f1013", "#a48cf8"], light: ["#fbfbfc", "#6c3ed6"] },
+  codex: { fonts: "../fonts/codex.css", dark: ["#15171c", "#c9463d"], light: ["#fbf9f5", "#9e2b23"] },
+  classic: { fonts: null, dark: ["#15110c", "#d2a93a"], light: ["#f8f3e8", "#8a6414"] }
+};
 
-/** The look this computer shows. */
-export function lookNow() {
-  const v = setting("look", DEFAULT_LOOK);
-  return LOOKS.includes(v) ? v : DEFAULT_LOOK;
+/** A setting this module no longer registers, as this computer still keeps it. */
+function kept(key) {
+  try { return JSON.parse(game.settings.storage.get("client").getItem(`${MID}.${key}`)); } catch (_) { return null; }
 }
 
-/** The tone as chosen: auto | light | dark. */
-export function toneChoice() {
-  const v = setting("tone", "auto");
-  return TONES.includes(v) ? v : "auto";
-}
-
-/** Foundry's own colour scheme for windows ("applications") or for the sidebar and chat ("interface"): light | dark | "" (the browser's). */
-export function foundryScheme(kind = "applications") {
+/** Foundry's own scheme for windows, else the browser's. */
+function foundryIsLight() {
   let v = "";
-  try { v = game.settings.get("core", "uiConfig")?.colorScheme?.[kind] ?? ""; } catch (_) { v = ""; }
-  return v === "light" || v === "dark" ? v : "";
+  try { v = game.settings.get("core", "uiConfig")?.colorScheme?.applications ?? ""; } catch (_) { /* before Foundry's settings are there */ }
+  if (v) return v === "light";
+  try { return !!globalThis.matchMedia?.("(prefers-color-scheme: light)")?.matches; } catch (_) { return false; }
 }
 
-/** What "auto" stands for now: Foundry's scheme, else the browser's / OS's (dark when it cannot tell). */
-export function systemTone(kind = "applications") {
-  const f = foundryScheme(kind);
-  if (f) return f;
-  try { return globalThis.matchMedia?.("(prefers-color-scheme: light)")?.matches ? "light" : "dark"; } catch (_) { return "dark"; }
+/** The theme this computer shows: the one picked; until one is, the look and tone of 2.0.3 if they were set here, else the console in Foundry's own light or dark. */
+export function themeNow() {
+  const [name, tone] = String(setting("theme", "") || "").split("-");
+  if (Object.hasOwn(THEMES, name)) return { name, light: tone === "light" };
+  const look = kept("look"), old = kept("tone");
+  return { name: look === "codex" ? "codex" : "console", light: old === "light" || (old !== "dark" && foundryIsLight()) };
 }
 
-/** The tone drawn now: light | dark. Chat cards follow the interface scheme (the chat's own), windows the applications scheme. */
-export function toneNow({ chat = false } = {}) {
-  const c = toneChoice();
-  return c === "auto" ? systemTone(chat ? "interface" : "applications") : c;
-}
-
-/** The look's @font-face sheet, added to the page once, the first time the look is worn. Returns the <link> (or null). */
-export function ensureFonts(look = lookNow(), doc = globalThis.document) {
-  const rel = FONT_CSS[look];
-  if (!rel || !doc?.head) return null;
-  const had = doc.head.querySelector(`link[data-rpb-fonts="${look}"]`);
-  if (had) return had;
+/** The theme's @font-face sheet, added to the page once. */
+function ensureFonts(name, doc = globalThis.document) {
+  const rel = THEMES[name]?.fonts;
+  if (!rel || !doc?.head || doc.head.querySelector(`link[data-rpb-fonts="${name}"]`)) return;
   const link = doc.createElement("link");
   link.rel = "stylesheet";
   link.href = new URL(rel, import.meta.url).href;
-  link.dataset.rpbFonts = look;
+  link.dataset.rpbFonts = name;
   doc.head.appendChild(link);
-  return link;
 }
 
-/**
- * Put the look on an element: a window's frame, a dialog's, or a chat card. Windows also get Foundry's own theme class for the tone,
- * so Foundry's controls inside (checkboxes, scrollbars, header buttons) match it.
- */
+/** PF2e-KR is on in this world (it brings Gowun Batang). */
+export function hasKr() {
+  try { return !!game.modules?.get?.("PF2e-KR")?.active; } catch (_) { return false; }
+}
+
+/** Put the look on an element: a window's frame, a dialog's, or a chat card. */
 export function wear(el, { chat = false } = {}) {
   if (!el?.classList) return el;
-  const look = lookNow();
-  const tone = toneNow({ chat });
   el.classList.add("rpb-ui");
-  el.dataset.rpbLook = look;
-  el.dataset.rpbTone = tone;
+  if (hasKr()) el.dataset.rpbKr = "1"; else delete el.dataset.rpbKr;
   if (!chat) {
-    el.classList.remove(tone === "light" ? "theme-dark" : "theme-light");
-    el.classList.add("themed", `theme-${tone}`);
+    const { name, light } = themeNow();
+    el.dataset.rpbTheme = light ? `${name}-light` : name;
+    ensureFonts(name, el.ownerDocument);
+    el.classList.remove(light ? "theme-dark" : "theme-light");
+    el.classList.add("themed", light ? "theme-light" : "theme-dark");
   }
-  ensureFonts(look, el.ownerDocument);
   return el;
 }
 
-/**
- * The module's open windows, dialogs and chat cards wear the look again. redraw: its own windows are also drawn again
- * (a new look changes their markup; a new tone is only colours, so it does not need it).
- */
-export function refreshLooks({ redraw = true } = {}) {
+/** The module's open windows, dialogs and chat cards wear the look again (a theme picked; Foundry re-themes its windows when its colour scheme changes). */
+export function refreshLooks() {
   const apps = globalThis.foundry?.applications?.instances?.values?.() ?? [];
   for (const app of apps) {
     const el = app?.element;
-    if (!el?.classList?.contains("rpb-ui")) continue;
-    wear(el);
-    if (redraw && app.rendered && el.classList.contains("rpb-app")) app.render();
+    if (el?.classList?.contains("rpb-ui")) wear(el);
   }
   for (const card of globalThis.document?.querySelectorAll?.(".rpb-ui.rpb-card-msg, .rpb-ui.rpb-chat-card") ?? []) wear(card, { chat: true });
 }
 
-/** The two settings (this computer's own). Shown in the builder's settings window (tab "look"), which players may open for them. */
-export function registerLookSettings() {
-  game.settings.register(MID, "look", {
-    name: t("Look.Name"), hint: t("Look.Hint"), scope: "client", config: false, type: String, default: DEFAULT_LOOK,
-    choices: { console: t("Look.console"), codex: t("Look.codex") }, onChange: () => refreshLooks()
-  });
-  game.settings.register(MID, "tone", {
-    name: t("Look.Tone"), hint: t("Look.ToneHint"), scope: "client", config: false, type: String, default: "auto",
-    choices: { auto: t("Look.auto"), light: t("Look.light"), dark: t("Look.dark") }, onChange: () => refreshLooks({ redraw: false })
-  });
-}
-
 let hooked = false;
-/** "auto" follows Foundry's scheme and the OS's when they change; a chosen tone is put back if Foundry re-themes a window. */
+/** Foundry's colour scheme changed: the theme's own light or dark class is put back on the module's windows (with no theme picked yet, they follow it). */
 export function followScheme() {
   if (hooked) return;
   hooked = true;
-  const redo = () => refreshLooks({ redraw: false });
-  Hooks.on("clientSettingChanged", key => { if (key === "core.uiConfig") redo(); });
-  Hooks.on("updateSetting", s => { if (s?.key === "core.uiConfig") redo(); });
-  try { globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => { if (!foundryScheme()) redo(); }); } catch (_) { /* no media queries */ }
+  Hooks.on("clientSettingChanged", key => { if (key === "core.uiConfig") refreshLooks(); });
+  Hooks.on("updateSetting", s => { if (s?.key === "core.uiConfig") refreshLooks(); });
 }
 
 /** "마셜 헌신(Marshal Dedication)" → { main: "마셜 헌신", sub: "Marshal Dedication" }; a separate original name is the sub line. */

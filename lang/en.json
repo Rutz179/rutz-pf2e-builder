@@ -28,26 +28,7 @@
       "Next": "Next: {step}",
       "Summary": "To summary",
       "BackLevel": "Back to level {level}",
-      "Build": "Build",
-      "Contents": "Contents",
-      "Kind": {
-        "ancestry": "ancestry",
-        "class": "class",
-        "class2": "class 2",
-        "archetype": "archetype",
-        "skill": "skill",
-        "general": "general",
-        "inc": "+skill",
-        "boost": "boosts"
-      },
-      "Glyph": {
-        "ancestry": "A",
-        "class": "C",
-        "class2": "C2",
-        "archetype": "Ar",
-        "skill": "S",
-        "general": "G"
-      }
+      "Build": "Build"
     },
     "Plan": {
       "SheetHint": "Plans the levels ahead from the sheet as it is now.",
@@ -78,7 +59,9 @@
       "RebuildKeep": "Gear, coins, effects, conditions and HP stay. Irreversible — duplicate first.",
       "RebuildDone": "{name} rebuilt ({n} changes). The plan now follows the sheet.",
       "ConvertAsk": "Continue '{name}' from the current sheet? Only picks for later levels are kept.",
-      "Converted": "'{name}' now continues from the sheet."
+      "Converted": "'{name}' now continues from the sheet.",
+      "Fill": "Create at Lv {level}",
+      "FillHint": "Fills this empty sheet with the build."
     },
     "Top": {
       "PreviewHint": "Preview attributes, skills and statistics at this level",
@@ -105,6 +88,19 @@
         "any": "Flaw: any",
         "none": "No flaw",
         "has": "Has a flaw"
+      },
+      "Books": "Source",
+      "BooksHint": "Which books' backgrounds to show. Remembered on this computer.",
+      "BooksHidden": "{n} hidden by source",
+      "Book": {
+        "book": "Rulebooks & other",
+        "lost": "Lost Omens",
+        "society": "Society"
+      },
+      "Ap": {
+        "all": "APs & adventures: all",
+        "none": "APs & adventures: hide",
+        "one": "Show only one"
       }
     },
     "Feat": {
@@ -264,7 +260,7 @@
       "Notes": "Notes",
       "Create": "Create character",
       "CreateHint": "Creates a level {level} character; the rest waits for level-up.",
-      "CreateNeed": "Choose ancestry, heritage, background, class, key attribute, the 4 level-1 boosts and level-1 skills first.",
+      "CreateNeed": "Choose ancestry, heritage, background, class, key attribute, the 4 level-1 boosts, level-1 skills and feats first.",
       "ApplyCurrent": "Apply what's missing up to level {level}",
       "Stats": "Preview at level {level}",
       "Computing": "Calculating with PF2e…",
@@ -365,7 +361,8 @@
         "Clear": "Removing the current build…",
         "class2": "Second class…"
       },
-      "Replaced": "Replaced: removed {old}"
+      "Replaced": "Replaced: removed {old}",
+      "Removed": "{name} taken off"
     },
     "Card": {
       "Title": "{name} — level {level}!",
@@ -399,14 +396,12 @@
         "Lists": "What the lists show",
         "Plans": "Plans & level-up",
         "Spells": "Spells & table rules (slots)",
-        "Data": "Compendiums & translation",
-        "Look": "The builder on this computer"
+        "Data": "Compendiums & translation"
       },
       "Tab": {
         "players": "Players",
         "build": "Building",
-        "data": "Data",
-        "look": "Look"
+        "data": "Data"
       },
       "Window": "Builder settings",
       "Menu": "Builder settings",
@@ -457,7 +452,7 @@
       "AutoClassSpells": "Add class spells automatically",
       "AutoClassSpellsHint": "Adds spells from feats, features and heritages on the sheet; removes them too.",
       "AllowRebuild": "Players may rebuild their character in the builder",
-      "AllowRebuildHint": "When off, only the GM can rebuild from a from-scratch build.",
+      "AllowRebuildHint": "When off, only the GM can rebuild from scratch or change the ancestry, background or class.",
       "SlotClassBonus": "Table rule: extra class spell slots",
       "SlotClassBonusHint": "Extra slots for every rank that has slots. 0 = as written.",
       "SlotArchetype": "Table rule: archetype spell slots",
@@ -713,17 +708,37 @@
       "Peek": "show",
       "NoList": "No list to search"
     },
-    "Look": {
-      "Menu": "Look & tone",
-      "Name": "Builder look",
-      "Hint": "Console: dense, quick with the keyboard. Codex: easy reading, like a book.",
+    "Who": {
+      "Title": "Which character?",
+      "Main": "Your character",
+      "Blank": "Empty sheet — not built yet",
+      "New": "New character",
+      "Draft": "Continue where you left off",
+      "Switch": "Other characters",
+      "Close": "Close"
+    },
+    "Theme": {
+      "Name": "Theme",
       "console": "Console",
       "codex": "Codex",
-      "Tone": "Tone",
-      "ToneHint": "Auto follows Foundry's light/dark setting.",
-      "auto": "Auto",
-      "light": "Light",
-      "dark": "Dark"
+      "classic": "Classic",
+      "Dark": "Dark",
+      "Light": "Light"
+    },
+    "Edit": {
+      "Count": "Not on the sheet yet ({n})",
+      "Drop": "Back to the sheet's",
+      "Apply": "Apply to sheet",
+      "Hint": "What the sheet has now. Changes go on it with 'Apply to sheet' above.",
+      "GmOnly": "The GM has turned off changing the ancestry, background and class of a finished character.",
+      "SkillHint": "Ranks on the sheet now. Change them with − +, then 'Apply to sheet'.",
+      "RankNow": "On the sheet",
+      "SkillsThere": "The sheet keeps no record by level. Change ranks here:",
+      "OnSheet": "On the sheet",
+      "Other": "{name} (other choices)",
+      "None": "none",
+      "ClassKeeps": "Feats and spells of the old class stay. Tidy them up in the level plan and on the sheet.",
+      "Body": "Puts the following on the sheet. Lines with an arrow replace what is there."
     }
   }
 }

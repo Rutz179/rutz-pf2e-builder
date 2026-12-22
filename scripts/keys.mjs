@@ -1,13 +1,11 @@
-import { lookNow } from "./look.mjs";
-
 /*
- * The Console look's keys, in a builder window only:
+ * The builder window's keys:
  *   1–8 a build step · Ctrl+↑ / Ctrl+↓ the level before / after · Ctrl+K or / the search box
  *   in a list: ↑ / ↓ move (and show it) · Enter choose · Space show · Esc back to the level (a feat or spell list)
  *   in the top search box (and no other field): ↓ / ↑ into the list (first / last row) · Enter choose the top match ·
  *   Esc empty the box, or leave it when it is already empty
  * A key acts only while focus is inside the builder window and not in a text field (input, select, textarea, editable text) —
- * the search box's four keys aside — and only in the Console look. A key it acts on stops there (Foundry does not also get it: no hotbar macro for "1", no canvas
+ * the search box's four keys aside. A key it acts on stops there (Foundry does not also get it: no hotbar macro for "1", no canvas
  * pan for an arrow); every other key, and every key outside the window, is left to Foundry.
  */
 
@@ -19,13 +17,13 @@ export function inTextField(el) {
 }
 
 /**
- * What a key does, or null (left alone). ctx: { look, inWindow, inField, inFind, onControl, hasList, picker } —
- * inFind: focus is in the Console's top search box (a text field too); onControl: focus is on a button or link other than a
+ * What a key does, or null (left alone). ctx: { inWindow, inField, inFind, onControl, hasList, picker } —
+ * inFind: focus is in the top search box (a text field too); onControl: focus is on a button or link other than a
  * list row (Enter and Space are then that button's own).
  * Plain data in, plain data out — the tests call it directly.
  */
-export function keyAction(ev, { look = "console", inWindow = false, inField = false, inFind = false, onControl = false, hasList = false, picker = false } = {}) {
-  if (look !== "console" || !inWindow || ev.isComposing || ev.keyCode === 229 || ev.altKey || ev.metaKey) return null;
+export function keyAction(ev, { inWindow = false, inField = false, inFind = false, onControl = false, hasList = false, picker = false } = {}) {
+  if (!inWindow || ev.isComposing || ev.keyCode === 229 || ev.altKey || ev.metaKey) return null;
   if (inFind) {
     // the search box: four keys, unmodified; everything else is typing
     if (ev.ctrlKey || ev.shiftKey) return null;
@@ -57,7 +55,7 @@ export function keyAction(ev, { look = "console", inWindow = false, inField = fa
 }
 
 /** The window's keys (once per window). steps: the build steps in nav order. */
-export function installConsoleKeys(app, steps) {
+export function installKeys(app, steps) {
   const root = app.element;
   if (!root || root.dataset.rpbKeys) return;
   root.dataset.rpbKeys = "1";
@@ -65,7 +63,7 @@ export function installConsoleKeys(app, steps) {
     const el = app.element;
     const target = ev.target;
     const ctx = {
-      look: lookNow(), inWindow: !!el?.contains(target), inField: inTextField(target), inFind: !!target?.matches?.(".rpb-cmd input"),
+      inWindow: !!el?.contains(target), inField: inTextField(target), inFind: !!target?.matches?.(".rpb-cmd input"),
       onControl: !!target?.closest?.("button, a[href], [role=button], label, summary") && !target.closest(".rpb-row"),
       hasList: !!el?.querySelector(".rpb-list .rpb-row"), picker: !!app.ui?.picker
     };

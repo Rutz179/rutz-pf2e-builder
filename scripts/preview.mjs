@@ -1,8 +1,10 @@
 import { ATTRS, MID, randomId, skillSlugs } from "./util.mjs";
 import { getDoc, loadIndex } from "./data.mjs";
 import { boostsUpTo, entryOf, skillRanks, slotLevel } from "./rules.mjs";
+import { boostsEdited, itemsToSwap } from "./edits.mjs";
+import { planFromActor } from "./plan.mjs";
 import { abcSources, itemSource, lores } from "./sources.mjs";
-import { previewFlags, slotInUse, slotLocation } from "./dualclass.mjs";
+import { previewFlags, secondClassItem, slotInUse, slotLocation } from "./dualclass.mjs";
 
 /*
  * Numbers for a plan at a level, worked out by PF2e itself: the plan is built as an in-memory character (never saved), prepared like any other, and HP, AC, saves, skills are read off it. A "sheet" plan starts from a copy of the real character.
@@ -67,13 +69,33 @@ async function buildFromSheet(plan, level, idx, actor) {
   const sheetLevel = plan.sheet?.level ?? actor.level;
   // Boosts planned for later levels.
   const boosts = foundry.utils.deepClone(src.system.build?.attributes?.boosts ?? {});
-  for (const [lv, list] of Object.entries(boostsUpTo(plan, level))) if (Number(lv) > sheetLevel) boosts[lv] = list;
+  for (const [lv, list] of Object.entries(boostsUpTo(plan, level))) if (Number(lv) > sheetLevel || boostsEdited(plan, lv)) boosts[lv] = list;
   foundry.utils.setProperty(src, "system.build.attributes.boosts", boosts);
   // Skill ranks planned for later levels.
   const ranks = skillRanks(plan, level, idx);
   for (const [k, r] of Object.entries(ranks)) {
     const cur = Number(src.system.skills?.[k]?.rank ?? 0);
-    if (r > cur) foundry.utils.setProperty(src, `system.skills.${k}.rank`, r);
+    if (r > cur || k in (plan.skills.ranks ?? {})) foundry.utils.setProperty(src, `system.skills.${k}.rank`, r);
+  }
+  // What the plan changes of what is on the sheet: base items (with their features and choices), then feats in their slots.
+  const swaps = plan.edits?.length ? itemsToSwap(plan, planFromActor(actor, "")) : [];
+  const own = ["anc-boosts", "bg-boosts", "class-key", "class2-key"].map((k, i) => (plan.edits?.includes(k) ? ["ancestry", "background", "class", "class2"][i] : null)).filter(Boolean);
+  const keys = new Set([...swaps, ...own]);
+  if (keys.size) {
+    const classes = src.items.filter(i => i.type === "class");
+    const old = src.items.filter(i => (i.type === "class" ? keys.has(classes.length > 1 && i._id === secondClassItem(actor)?.id ? "class2" : "class") : keys.has(i.type)));
+    const gone = new Set(old.map(i => i._id));
+    src.items = src.items.filter(i => !gone.has(i._id) && !(i.type === "feat" && gone.has(i.system?.location)));
+    for (const holder of (await abcSources(plan, { keepId: true })).filter(a => keys.has(a.key))) {
+      src.items.push(holder.src);
+      if (holder.key !== "heritage" && holder.key !== "deity") src.items.push(...await featureSources(holder, Math.min(level, sheetLevel), plan));
+    }
+  }
+  const changed = Object.keys(plan.feats).filter(slot => plan.edits?.includes(slot));
+  if (changed.length) {
+    const at = new Set(changed.map(s => slotLocation(s, plan)));
+    src.items = src.items.filter(i => !(i.type === "feat" && at.has(i.system?.location)));
+    src.items.push(...await featSources({ ...plan, feats: Object.fromEntries(changed.map(s => [s, plan.feats[s]])) }, 1, level));
   }
   // Class features of the levels to come (PF2e adds them on level-up; here we add them by hand).
   // (Dual class: both class items.)
