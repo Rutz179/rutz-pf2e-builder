@@ -63,3 +63,14 @@ export function bookShown(e, f) {
   const b = bookOf(e.source);
   return b.kind === "ap" ? f.ap === "all" || f.ap === b.line : !f.off.includes(b.kind);
 }
+
+const CORE_BOOKS = ["Pathfinder Player Core", "Pathfinder Player Core 2", "Pathfinder GM Core"];
+const CORE_DEITIES = new Set("abadar,arazni,asmodeus,calistria,cayden-cailean,desna,erastil,gorum,gozreh,iomedae,irori,lamashtu,nethys,norgorber,pharasma,rovagug,sarenrae,shelyn,torag,urgathoa,zon-kuthon".split(","));
+const KIND_RANK = { book: 10, lost: 20, society: 30, ap: 40 };
+
+/** Where an entry sorts in a list grouped by book: the core deities (group ""), the core rulebooks, other rulebooks, Lost Omens, Society, adventures. */
+export function bookGroup(e) {
+  if (e.type === "deity" && CORE_DEITIES.has(e.slug)) return { rank: -1, group: "" };
+  const i = CORE_BOOKS.indexOf(e.source);
+  return { rank: i >= 0 ? i : KIND_RANK[bookOf(e.source).kind], group: e.source || "" };
+}

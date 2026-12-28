@@ -30,6 +30,21 @@
       "BackLevel": "Back to level {level}",
       "Build": "Build"
     },
+    "Share": {
+      "Button": "Export · Import",
+      "Title": "Export or import a build",
+      "Body": "Export this plan as a file or a code, or bring in a build you were given.",
+      "File": "Export to file",
+      "Code": "Copy code",
+      "Open": "Import from file",
+      "Paste": "Paste code",
+      "Import": "Import",
+      "Copied": "Build code copied.",
+      "Bad": "That is not a build file or code.",
+      "Full": "Up to {n} plans. Delete one, then import again.",
+      "Replace": "Replace the new character you are building with the imported build?",
+      "Imported": "Imported '{name}'."
+    },
     "Plan": {
       "SheetHint": "Plans the levels ahead from the sheet as it is now.",
       "FreeHint": "A build from scratch — apply it with 'Rebuild with this'.",
@@ -89,6 +104,8 @@
         "none": "No flaw",
         "has": "Has a flaw"
       },
+      "CoreDeities": "Core deities",
+      "AllTraits": "All traits",
       "Books": "Source",
       "BooksHint": "Which books' backgrounds to show. Remembered on this computer.",
       "BooksHidden": "{n} hidden by source",
@@ -566,6 +583,7 @@
       "RankShort": "rank {rank}",
       "PickThis": "Pick this"
     },
+    "Deity": { "Font": { "heal": "Heal", "harm": "Harm" }, "Must": "must" },
     "DeityAlignment": {
       "good": "Good",
       "neutral": "Neutral",

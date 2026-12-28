@@ -968,3 +968,4 @@ ul.rpb-open button:hover { border-color: var(--acc); }
 /* codex: names and reading in the serif, no letter boxes */
 [data-rpb-theme^="codex"] :is(.n-main, .rpb-detail h3, .rpb-detail .desc, .rpb-card b, .window-title) { --rpb-font: var(--f-read); }
 [data-rpb-theme^="codex"] .rpb-row .lvl { border-color: transparent; background: none; color: var(--dim); }
+.rpb-group { margin: 8px 2px 3px; padding-bottom: 2px; border-bottom: 1px solid var(--line2); color: var(--dim); font-size: var(--font-size-13, 13px); }

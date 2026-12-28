@@ -203,8 +203,8 @@ export function parseGrantsKorean(html) {
     const ms = marks(s);
     if (!ms.length) continue;
     const traditions = local.filter(([, l]) => s.includes(l)).map(([tr]) => tr);
-    const uses = /자유롭게|원하는\s*만큼|무제한/.test(s) ? 0 : /(?:세|3)\s*번/.test(s) ? 3 : /(?:두|2)\s*번/.test(s) ? 2 : /(?:한|1)\s*번|1회/.test(s) ? 1 : null;
-    const rank = Number(/(\d+)\s*랭크/.exec(s)?.[1]) || null;
+    const uses = /마음대로|자유롭게|원하는\s*만큼|무제한/.test(s) ? 0 : /(?:세|3)\s*번/.test(s) ? 3 : /(?:두|2)\s*번/.test(s) ? 2 : /(?:한|1)\s*번|1회/.test(s) ? 1 : null;
+    const rank = Number(/(\d+)\s*(?:등급|랭크)/.exec(s)?.[1]) || null;
     out.push({ n: out.length, kind: "innate", type: "fixed", spells: ms.map(m => ({ uuid: links[m.i], rank })), traditions, uses });
   }
   return out;

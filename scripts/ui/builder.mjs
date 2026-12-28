@@ -1,5 +1,5 @@
 import { ATTRS, MAX_LEVEL, MID, attrLabel, debounce, enrich, esc, glyph, rankLabel, rarityLabel, setting, signed, skillLabel, skillSlugs, t, traitLabel } from "../util.mjs";
-import { BOOK_KINDS, apLines, bookFilter, bookShown } from "../books.mjs";
+import { BOOK_KINDS, apLines, bookFilter, bookGroup, bookShown } from "../books.mjs";
 import { cachedIndex, getDoc, hasDoc, loadIndex, loadSpells, norm, refOf } from "../data.mjs";
 import { TRADITIONS, casterClassOf, casterDefaults, castingSummary, hasTable, isCantripRef, kindLabel, learnCount, learnText, maxSpellRank, plannedUuids, spellSlotsAt, slotsText, spellsAt, tableSlotsAt, traditionLabel } from "../spells.mjs";
 import { planSpells } from "../class-spells.mjs";
@@ -24,6 +24,7 @@ import { editHomebrewCasting, homebrewBoxHtml } from "./casting.mjs";
 import { addExtraSkills, extraDialog, extraLine, removeExtraSkill } from "../extra-skills.mjs";
 import { splitName, wear } from "../look.mjs";
 import { installKeys } from "../keys.mjs";
+import { buildCode, exportBuild, importBuild, pickFile, readCode } from "../share.mjs";
 
 /*
  * The builder window. Left: steps (요약 · 선조 · 배경 · 클래스 · 능력치 · 기술 · Lv 1…20) with a done / open / fixed dot; top: plans (up to 5), preview level, compare; middle: the step.
@@ -58,6 +59,8 @@ function toSheetPlan(plan, actor) {
   return refreshSheetPlan({ ...base, id: plan.id, feats: plan.feats ?? {}, skills: plan.skills ?? base.skills, boosts: { ...(base.boosts ?? {}), ...(plan.boosts ?? {}) },
     choices: plan.choices ?? base.choices, spells: plan.spells ?? base.spells, notes: plan.notes ?? "", updated: Date.now() }, actor);
 }
+
+const BOOKED = new Set(["ancestry", "heritage", "background", "class", "deity", "feat"]);
 
 export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -372,7 +375,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     return `<button type="button" class="rpb-row ${check ? "has-chk" : ""} ${selected ? "sel" : ""} ${this.ui.detail === e.uuid ? "peek" : ""} ${prereq?.state === "no" ? "unmet" : ""}" data-a="peek" data-uuid="${e.uuid}">
       ${box}${lv}<img src="${esc(e.img)}" alt="" loading="lazy"><span class="nm">${nameHtml(e.name, e.original)}</span>
       ${e.action ? `<span class="act">${glyph(e.action)}</span>` : ""}
-      ${alignmentHtml(e)}
+      ${alignmentHtml(e)}${divineHtml(e)}
       ${e.rarity !== "common" ? `<span class="rar ${e.rarity}">${esc(rarityLabel(e.rarity))}</span>` : ""}
       ${e.remaster === false ? `<span class="legacy" data-tooltip="${esc(t("List.LegacyHint"))}">L</span>` : ""}
       ${pr}</button>`;
@@ -397,15 +400,31 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   get books() {
     const f = bookFilter(setting("books", null));
     // one Adventure Path picked in another world whose packs don't have it: all
-    if (!["all", "none"].includes(f.ap) && !apLines(this.idx?.background).some(([l]) => l === f.ap)) f.ap = "all";
+    if (!["all", "none"].includes(f.ap) && !apLines(this.bookEntries).some(([l]) => l === f.ap)) f.ap = "all";
     return f;
+  }
+
+  get bookEntries() {
+    return [...(this.idx?.background ?? []), ...(this.idx?.feat ?? [])];
+  }
+
+  get traitSel() {
+    return this.ui.trait?.id === this.ui.picker?.id ? this.ui.trait.v : "";
+  }
+
+  traitFilterHtml(on) {
+    if (!on || !this.ui.picker || this.ui.picker.kind) return "";
+    const n = new Map();
+    for (const e of featsForSlot(this.idx, this.plan, this.ui.picker, { tab: this.ui.tab })) for (const tr of e.traits) n.set(tr, (n.get(tr) ?? 0) + 1);
+    const list = [...n].map(([k, c]) => [k, traitLabel(k), c]).sort((a, b) => a[1].localeCompare(b[1], game.i18n.lang));
+    return `<select data-a="f-trait"><option value="">${t("List.AllTraits")}</option>${list.map(([k, l, c]) => `<option value="${esc(k)}" ${this.traitSel === k ? "selected" : ""}>${esc(l)} (${c})</option>`).join("")}</select>`;
   }
 
   bookFilterHtml() {
     const f = this.books, on = k => !f.off.includes(k);
     const chips = BOOK_KINDS.map(k => `<label class="chip ${on(k) ? "on" : ""}"><input type="checkbox" data-a="f-book" data-k="${k}" ${on(k) ? "checked" : ""}> ${t(`List.Book.${k}`)}</label>`).join("");
     const opt = (v, l) => `<option value="${esc(v)}" ${f.ap === v ? "selected" : ""}>${esc(l)}</option>`;
-    const one = apLines(this.idx.background).map(([l, n]) => opt(l, `${l} (${n})`)).join("");
+    const one = apLines(this.bookEntries).map(([l, n]) => opt(l, `${l} (${n})`)).join("");
     return `<div class="opts books"><span class="lbl" data-tooltip="${esc(t("List.BooksHint"))}">${t("List.Books")}</span>${chips}
       <select data-a="f-ap">${opt("all", t("List.Ap.all"))}${opt("none", t("List.Ap.none"))}${one ? `<optgroup label="${esc(t("List.Ap.one"))}">${one}</optgroup>` : ""}</select></div>`;
   }
@@ -420,15 +439,15 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         ${prereq ? `<label><input type="checkbox" data-a="f-met" ${this.ui.onlyMet ? "checked" : ""}> ${t("List.OnlyMet")}</label>
           <span class="legend" data-tooltip="${esc(t("List.LegendHint"))}"><b class="ok">✔</b> ${t("List.LegendOk")} <b class="no">✖</b> ${t("List.LegendNo")} <b class="unk">?</b> ${t("List.LegendUnknown")}</span>` : ""}
         <label class="rpb-check ${hideLegacy ? "locked" : ""}" ${hideLegacy ? `data-tooltip="${esc(t("List.LegacyDisabled"))}"` : ""}><input type="checkbox" data-a="f-legacy" ${this.ui.legacy && !hideLegacy ? "checked" : ""} ${hideLegacy ? "disabled" : ""}><span>${t("List.Legacy")}</span></label>
-        ${rar}
-      </div>${attrs ? this.attrFilterHtml(!books) : ""}${books ? this.bookFilterHtml() : ""}</div>`;
+        ${rar}${this.traitFilterHtml(prereq)}
+      </div>${attrs ? this.attrFilterHtml(this.ui.step !== "background") : ""}${books ? this.bookFilterHtml() : ""}</div>`;
   }
 
-  filtered(list, { books = this.ui.step === "background" && !this.ui.picker ? this.books : null } = {}) {
+  filtered(list, { books = this.ui.picker?.kind === "choice" ? null : this.books } = {}) {
     const q = norm(this.ui.search);
     const attrs = this.ui.attrBoost.size || this.ui.flaw !== "any";
     return list.filter(e => (!q || e.search.includes(q)) && ((this.ui.legacy && !setting("hideLegacy", false)) || e.remaster !== false) && this.ui.rarity.has(e.rarity) && rarityAllowed(e.rarity) && variantAllowed(e)
-      && (!attrs || !["ancestry", "background"].includes(e.type) || this.attrOk(e)) && (!books || e.type !== "background" || bookShown(e, books)));
+      && (!attrs || !["ancestry", "background"].includes(e.type) || this.attrOk(e)) && (!books || !BOOKED.has(e.type) || bookShown(e, books)) && (!this.traitSel || !e.traits || e.traits.includes(this.traitSel)));
   }
 
   attrOk(e) {
@@ -453,15 +472,22 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     </div>`;
   }
 
-  listRows(entries, { selectedUuid = null, prereqCtx = null } = {}) {
+  listRows(entries, { selectedUuid = null, prereqCtx = null, grouped = false } = {}) {
     const all = this.filtered(entries);
-    let rows = all.map(e => ({ e, pr: prereqCtx ? prereqState(e, prereqCtx, this.idx) : null }));
+    let rows = all.map(e => ({ e, pr: prereqCtx ? prereqState(e, prereqCtx, this.idx) : null, g: grouped ? bookGroup(e) : null }));
     if (prereqCtx && this.ui.onlyMet) rows = rows.filter(r => r.pr.state !== "no");
+    if (prereqCtx) rows.sort((a, b) => (a.pr.state === "no") - (b.pr.state === "no"));
+    if (grouped) rows.sort((a, b) => a.g.rank - b.g.rank || a.g.group.localeCompare(b.g.group, "en") || a.e.name.localeCompare(b.e.name, game.i18n.lang));
     const total = rows.length;
     rows = rows.slice(0, this.ui.limit);
-    const html = rows.map(({ e, pr }) => this.rowHtml(e, { selected: e.uuid === selectedUuid, prereq: pr })).join("");
+    let last = null;
+    const html = rows.map(({ e, pr, g }) => {
+      const head = g && g.group !== last ? `<div class="rpb-group">${esc(g.group || t("List.CoreDeities"))}</div>` : "";
+      if (g) last = g.group;
+      return head + this.rowHtml(e, { selected: e.uuid === selectedUuid, prereq: pr });
+    }).join("");
     const more = total > rows.length ? `<button type="button" class="rpb-more" data-a="more">${t("List.More", { n: total - rows.length })}</button>` : "";
-    const hid = entries[0]?.type === "background" ? this.filtered(entries, { books: null }).length - all.length : 0;
+    const hid = this.filtered(entries, { books: null }).length - all.length;
     return (html || `<p class="rpb-dim">${t("List.Empty")}</p>`) + more + `<div class="rpb-count">${t("List.Count", { n: total })}${hid ? ` · ${t("List.BooksHidden", { n: hid })}` : ""}</div>`;
   }
 
@@ -508,11 +534,11 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     }
     const step = this.ui.step;
     if (step === "ancestry" && this.ui.sub === "heritage") return this.listRows(this.heritagesFor(plan), { selectedUuid: plan.heritage?.uuid });
-    if (step === "ancestry") return this.listRows(this.idx.ancestry, { selectedUuid: plan.ancestry?.uuid });
-    if (step === "background") return this.listRows(this.idx.background, { selectedUuid: plan.background?.uuid });
+    if (step === "ancestry") return this.listRows(this.idx.ancestry, { selectedUuid: plan.ancestry?.uuid, grouped: true });
+    if (step === "background") return this.listRows(this.idx.background, { selectedUuid: plan.background?.uuid, grouped: true });
     if (step === "class" && this.ui.sub === "class2" && dualActive()) return this.listRows(this.idx.class.filter(c => c.uuid !== plan.class?.uuid), { selectedUuid: plan.class2?.uuid });
-    if (step === "class") return this.listRows(this.idx.class, { selectedUuid: plan.class?.uuid });
-    if (step === "deity") return this.listRows(this.idx.deity ?? [], { selectedUuid: plan.deity?.uuid });
+    if (step === "class") return this.listRows(this.idx.class, { selectedUuid: plan.class?.uuid, grouped: true });
+    if (step === "deity") return this.listRows(this.idx.deity ?? [], { selectedUuid: plan.deity?.uuid, grouped: true });
     return "";
   }
 
@@ -526,7 +552,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   ancestryHtml(plan) {
     const sub = `<div class="rpb-subtabs"><button type="button" class="on">${t("Step.AncestryOnly")}</button>
       <button type="button" data-a="sub" data-sub="heritage" ${plan.ancestry ? "" : "disabled"}>${t("Step.Heritage")}${plan.heritage ? `: ${esc(plan.heritage.name)}` : ""}</button></div>`;
-    return sub + this.pickHtml(t("Pick.Ancestry"), this.currentListHtml(), { attrs: true, hint: this.mayRemake(plan) ? "" : t("Edit.GmOnly") });
+    return sub + this.pickHtml(t("Pick.Ancestry"), this.currentListHtml(), { attrs: true, books: true, hint: this.mayRemake(plan) ? "" : t("Edit.GmOnly") });
   }
 
   heritagesFor(plan) {
@@ -538,12 +564,12 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   heritageHtml(plan) {
     const sub = `<div class="rpb-subtabs"><button type="button" data-a="sub" data-sub="ancestry">${t("Step.AncestryOnly")}: ${esc(plan.ancestry?.name ?? "")}</button>
       <button type="button" class="on">${t("Step.Heritage")}</button></div>`;
-    return sub + this.pickHtml(t("Pick.Heritage"), this.currentListHtml(), { hint: t("Pick.HeritageHint") });
+    return sub + this.pickHtml(t("Pick.Heritage"), this.currentListHtml(), { books: true, hint: t("Pick.HeritageHint") });
   }
 
   abcHtml(plan, kind) {
     if (kind === "class" && dualActive()) return this.classStepHtml(plan);
-    return this.pickHtml(t(`Pick.${{ class: "Class", background: "Background", deity: "Deity" }[kind]}`), this.currentListHtml(), { hint: kind === "deity" ? t("Pick.DeityHint") : this.mayRemake(plan) ? "" : t("Edit.GmOnly"), attrs: kind === "background", books: kind === "background" });
+    return this.pickHtml(t(`Pick.${{ class: "Class", background: "Background", deity: "Deity" }[kind]}`), this.currentListHtml(), { hint: kind === "deity" ? t("Pick.DeityHint") : this.mayRemake(plan) ? "" : t("Edit.GmOnly"), attrs: kind === "background", books: true });
   }
 
   /** Dual class (Dual Class Items on): the class step has a tab for each class. */
@@ -551,7 +577,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const second = this.ui.sub === "class2";
     const sub = `<div class="rpb-subtabs"><button type="button" class="${second ? "" : "on"}" data-a="sub" data-sub="class">${t("Step.Class1")}${plan.class ? `: ${esc(plan.class.name)}` : ""}</button>
       <button type="button" class="${second ? "on" : ""}" data-a="sub" data-sub="class2" ${plan.class ? "" : "disabled"}>${t("Step.Class2")}${plan.class2 ? `: ${esc(plan.class2.name)}` : ""}</button></div>`;
-    return sub + this.pickHtml(t(second ? "Pick.Class2" : "Pick.Class"), this.currentListHtml(), { hint: t(second ? "Dual.Hint" : "Dual.HintFirst") });
+    return sub + this.pickHtml(t(second ? "Pick.Class2" : "Pick.Class"), this.currentListHtml(), { books: true, hint: t(second ? "Dual.Hint" : "Dual.HintFirst") });
   }
 
   /* ---------------- attributes ---------------- */
@@ -1176,7 +1202,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const tabs = classy ? [["class", slot.group === "class2" ? (plan.class2?.name ?? t("Tab.Class")) : t("Tab.Class")], ["archetype", t("Tab.Archetype")]]
       : slot.group === "general" ? [["all", t("Tab.All")], ["general", t("Tab.General")], ["skill", t("Tab.Skill")]] : null;
     const title = `<span class="crumb">Lv ${slot.level}</span>${esc(this.groupLabel(slot.group, plan))}`;
-    return this.pickHtml(title, this.currentListHtml(), { tabs, prereq: true, back: "picker-close", hint: classy && this.ui.tab === "archetype" ? t("Pick.ArchetypeHint") : "" });
+    return this.pickHtml(title, this.currentListHtml(), { tabs, prereq: true, books: true, back: "picker-close", hint: classy && this.ui.tab === "archetype" ? t("Pick.ArchetypeHint") : "" });
   }
 
   /** "Class feat", or — dual class — "Class feat (Fighter)" / "Class feat (Wizard)". */
@@ -1245,6 +1271,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         <h4>${t("Overview.Open")}</h4>${openHtml}
         <label class="rpb-notes">${t("Overview.Notes")}<textarea data-a="notes" rows="3" ${this.editable ? "" : "disabled"}>${esc(plan.notes ?? "")}</textarea></label>
         <div class="rpb-actions">${action}
+          <button type="button" data-a="plan-share"><i class="fa-solid fa-share-nodes"></i> ${t("Share.Button")}</button>
           ${this.actor && this.editable && this.plans.length > 1 ? `<button type="button" class="danger" data-a="plan-del"><i class="fa-solid fa-trash"></i> ${t("Plan.Delete")}</button>` : ""}</div>
       </div>
       <div class="col">
@@ -1670,7 +1697,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const el = ev.target.closest("[data-a]");
     if (!el || el.disabled) return;
     const a = el.dataset.a;
-    if (["search", "f-met", "f-legacy", "f-rarity", "f-boost", "f-flaw", "f-book", "f-ap", "anc-alt", "ring", "plan-name", "char-name", "notes", "increase", "extra", "choice", "preview-level", "for-user", "f-alltrad", "cast-tradition", "cast-mode", "cast-attr"].includes(a)) return;
+    if (["search", "f-met", "f-legacy", "f-rarity", "f-boost", "f-flaw", "f-book", "f-ap", "f-trait", "anc-alt", "ring", "plan-name", "char-name", "notes", "increase", "extra", "choice", "preview-level", "for-user", "f-alltrad", "cast-tradition", "cast-mode", "cast-attr"].includes(a)) return;
     ev.preventDefault();
     switch (a) {
       case "step":
@@ -1698,6 +1725,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         this.ui.detail = null;
         return this.render();
       case "plan-menu": return this.planMenu();
+      case "plan-share": return this.sharePlan();
       case "who": {
         const pick = await pickCharacter({ current: this.actor });
         return pick ? this.switchTo(pick === "new" ? null : pick) : null;
@@ -1872,6 +1900,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         return this.setBooks(f);
       }
       case "f-ap": return this.setBooks({ ...this.books, ap: el.value });
+      case "f-trait": this.ui.trait = { id: this.ui.picker?.id, v: el.value }; return this.refreshList();
       case "f-rarity":
         if (el.checked) this.ui.rarity.add(el.dataset.r); else this.ui.rarity.delete(el.dataset.r);
         el.closest(".chip")?.classList.toggle("on", el.checked);
@@ -1913,6 +1942,55 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     this.ui.planId = plan.id;
     this.ui.step = plan.base === "free" ? "ancestry" : "overview";
     await this.save();
+    this.render();
+  }
+
+  async sharePlan() {
+    const plan = this.plan;
+    if (!plan) return;
+    const acts = [["file", t("Share.File"), "fa-file-export"], ["code", t("Share.Code"), "fa-copy"]];
+    if (this.editable) acts.push(["open", t("Share.Open"), "fa-file-import"], ["paste", t("Share.Paste"), "fa-paste"]);
+    const choice = await rpbDialog.wait({
+      window: { title: t("Share.Title") }, content: `<p>${t("Share.Body")}</p>`,
+      buttons: acts.map(([k, l, i]) => ({ action: k, label: l, icon: `fa-solid ${i}` })), rejectClose: false
+    }).catch(() => null);
+    if (!choice) return;
+    if (choice === "file") {
+      const name = `${(plan.name || "build").replace(/[^\p{L}\p{N} _-]+/gu, "").trim() || "build"}.json`;
+      return (foundry.utils.saveDataToFile ?? globalThis.saveDataToFile)(JSON.stringify(exportBuild(plan), null, 2), "application/json", name);
+    }
+    if (choice === "code") {
+      const code = await buildCode(exportBuild(plan));
+      try { await (game.clipboard?.copyPlainText?.(code) ?? navigator.clipboard.writeText(code)); ui.notifications.info(t("Share.Copied")); }
+      catch { await rpbDialog.prompt({ window: { title: t("Share.Code") }, content: `<textarea rows="6" style="width:100%" readonly>${esc(code)}</textarea>`, rejectClose: false }).catch(() => null); }
+      return;
+    }
+    let data = null;
+    if (choice === "open") data = await pickFile();
+    else {
+      const text = await rpbDialog.prompt({
+        window: { title: t("Share.Paste") }, content: `<textarea name="code" rows="6" style="width:100%" placeholder="RPB1.…"></textarea>`,
+        ok: { label: t("Share.Import"), callback: (_e, b) => b.form.elements.code.value }, rejectClose: false
+      }).catch(() => null);
+      if (!text) return;
+      data = await readCode(text);
+      if (!data) { try { data = JSON.parse(text); } catch { data = null; } }
+    }
+    const fresh = importBuild(data);
+    if (!fresh) return ui.notifications.warn(t("Share.Bad"));
+    if (!fresh.name) fresh.name = t("Plan.FreeName", { n: this.plans.length + 1 });
+    if (this.actor) {
+      if (this.plans.length >= maxPlans()) return ui.notifications.warn(t("Share.Full", { n: maxPlans() }));
+      this.plans.push(fresh);
+    } else {
+      const ok = await rpbDialog.confirm({ window: { title: t("Share.Title") }, content: `<p>${t("Share.Replace")}</p>`, rejectClose: false }).catch(() => false);
+      if (!ok) return;
+      this.plans = [fresh];
+    }
+    this.ui.planId = fresh.id;
+    this.ui.step = "overview";
+    await this.save();
+    ui.notifications.info(t("Share.Imported", { name: fresh.name }));
     this.render();
   }
 
@@ -2118,6 +2196,13 @@ export async function refreshBuilders() {
 function alignmentHtml(entry) {
   const alignment = entry.deityAlignment ?? deityAlignment(entry);
   return alignment ? `<span class="rpb-alignment ${alignment.axis}" data-tooltip="${esc(t("DeityAlignment.Hint", { alignment: alignment.code }))}">${esc(t(`DeityAlignment.${alignment.axis}`))}</span>` : "";
+}
+
+function divineHtml(e) {
+  if (e.type !== "deity") return "";
+  const font = (e.font ?? []).map(f => `<span class="rpb-alignment ${f === "heal" ? "good" : "evil"}">${esc(t(`Deity.Font.${f}`))}</span>`).join("");
+  const s = e.sanctification;
+  return font + (s?.what?.length ? `<span class="rpb-alignment neutral">${esc(s.what.map(w => traitLabel(w)).join("·"))}${s.modal === "must" ? ` ${esc(t("Deity.Must"))}` : ""}</span>` : "");
 }
 
 export function openBuilder(actor = null, { position = null } = {}) {

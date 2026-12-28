@@ -429,7 +429,7 @@ function localWords() {
   if (words) return words;
   const rank = [];
   for (let r = 1; r <= 4; r++) rank.push([norm(rankLabel(r)), r]);
-  rank.push(["숙련", 1], ["훈련", 1], ["전문", 2], ["달인", 3], ["전설", 4]);
+  rank.push(["숙련", 1], ["훈련", 1], ["전문", 2], ["달인", 3], ["마스터", 3], ["전설", 4]);
   const skills = skillSlugs().map(s => [norm(skillLabel(s)), s]).filter(([w]) => w);
   const attrs = ATTRS.map(a => [norm(attrLabel(a)), a]);
   words = { rank, skills, attrs };
@@ -523,7 +523,9 @@ function checkLine(text, ctx, idx) {
 
 /** { state: "ok" | "no" | "unknown", parts: [{ text, ok }] } */
 export function prereqState(entry, ctx, idx) {
-  const parts = (entry?.prereqs ?? []).map(p => ({ text: String(p), ok: checkLine(p, ctx, idx) }));
+  const shown = entry?.prereqs ?? [];
+  const en = entry?.prereqsEn?.length === shown.length ? entry.prereqsEn : shown;
+  const parts = shown.map((p, i) => ({ text: String(p), ok: checkLine(en[i], ctx, idx) }));
   const state = parts.some(x => x.ok === false) ? "no" : parts.every(x => x.ok === true) ? "ok" : "unknown";
   return { state, parts };
 }

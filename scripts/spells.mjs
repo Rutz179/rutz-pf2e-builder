@@ -190,7 +190,7 @@ export function isCantripRef(ref, idx) {
   return !!idx?.byUuid?.get(ref?.uuid)?.cantrip;
 }
 
-/** Short text: "캔트립 5 · 1랭크 2 · 2랭크 1". */
+/** Short text: "캔트립 5 · 1등급 2 · 2등급 1". */
 export function slotsText(s, compact = false) {
   if (!s) return "";
   if (compact) {

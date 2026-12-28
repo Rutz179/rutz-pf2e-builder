@@ -14,7 +14,7 @@ const FIELDS = [
   "system.keyAbility.value", "system.boosts", "system.flaws", "system.trainedSkills", "system.onlyLevel1", "system.skill",
   "system.items", "system.ancestryFeatLevels", "system.classFeatLevels", "system.skillFeatLevels",
   "system.generalFeatLevels", "system.skillIncreaseLevels", "system.perception", "system.savingThrows",
-  "system.alignment", "flags.rutz-pf2e-builder.alignment", "flags.rutz-pf2e-builder.casting", "_stats.compendiumSource"
+  "system.font", "system.sanctification", "system.alignment", "flags.rutz-pf2e-builder.alignment", "flags.rutz-pf2e-builder.casting", "flags.PF2e-KR.prereqs", "_stats.compendiumSource"
 ];
 // Packs worth indexing when no explicit list is set: their names say what they hold.
 const AUTO_PACK = /(feat|ancestr|heritage|background|class|archetype|deit)/i;
@@ -50,7 +50,7 @@ export function mirroredSystemPack(pack, all) {
 /* ---------------- which packs ---------------- */
 
 // Modules for companions (animal companions, eidolons, familiars …): their "ancestries" and "classes" are not for player characters.
-const COMPANION = /companion|eidolon|familiar|minion|animal-?compan|동료|아이돌론|퍼밀리어|사역마/i;
+const COMPANION = /companion|eidolon|familiar|minion|animal-?compan|동료|에이돌론|아이돌론|패밀리어|퍼밀리어|사역마/i;
 
 function packageOf(pack) {
   return pack.metadata.packageName ?? pack.metadata.package ?? pack.metadata.system ?? "";
@@ -128,6 +128,8 @@ function normalize(e, pack) {
     id: e._id,
     type: e.type,
     deityAlignment: deityAlignment(e),
+    font: Array.isArray(s.font) ? s.font : [],
+    sanctification: s.sanctification ?? null,
     name: e.name,
     original: original && original !== e.name ? original : "",
     img: e.img,
@@ -137,6 +139,7 @@ function normalize(e, pack) {
     traits: Array.isArray(s.traits?.value) ? s.traits.value : [],
     rarity: s.traits?.rarity ?? "common",
     prereqs,
+    prereqsEn: Array.isArray(e.flags?.["PF2e-KR"]?.prereqs) ? e.flags["PF2e-KR"].prereqs : null,
     maxTakable: s.maxTakable === null ? Infinity : Number(s.maxTakable ?? 1) || 1,
     action: s.actionType?.value === "action" ? (s.actions?.value ?? 1) : (s.actionType?.value ?? null),
     ancestrySlug: e.type === "heritage" ? (s.ancestry?.slug ?? null) : null,
