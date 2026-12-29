@@ -109,6 +109,7 @@
       "Books": "Source",
       "BooksHint": "Which books' backgrounds to show. Remembered on this computer.",
       "BooksHidden": "{n} hidden by source",
+      "General": "General",
       "Book": {
         "book": "Rulebooks & other",
         "lost": "Lost Omens",
@@ -117,7 +118,10 @@
       "Ap": {
         "all": "APs & adventures: all",
         "none": "APs & adventures: hide",
-        "one": "Show only one"
+        "one": "Show only one",
+        "Toggle": "Adventures {on} / {n}",
+        "AllOn": "All on",
+        "AllOff": "All off"
       }
     },
     "Feat": {

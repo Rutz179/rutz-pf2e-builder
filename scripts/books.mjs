@@ -53,15 +53,16 @@ export function apLines(entries) {
   return [...n].sort((a, b) => a[0].replace(/^The /, "").localeCompare(b[0].replace(/^The /, ""), "en"));
 }
 
-/** A stored filter made whole: { off: kinds not shown, ap: "all" | "none" | a line }. */
+/** A stored filter made whole: { off: kinds not shown, general: what isn't from an adventure, aps: adventure lines shown }. */
 export function bookFilter(v) {
-  return { off: Array.isArray(v?.off) ? v.off.filter(k => BOOK_KINDS.includes(k)) : [], ap: typeof v?.ap === "string" && v.ap ? v.ap : "all" };
+  const one = typeof v?.ap === "string" && !["all", "none"].includes(v.ap) ? [v.ap] : [];
+  return { off: Array.isArray(v?.off) ? v.off.filter(k => BOOK_KINDS.includes(k)) : [], general: v?.general !== false, aps: Array.isArray(v?.aps) ? v.aps.filter(l => typeof l === "string") : one };
 }
 
 /** Does this entry show under the filter? */
 export function bookShown(e, f) {
   const b = bookOf(e.source);
-  return b.kind === "ap" ? f.ap === "all" || f.ap === b.line : !f.off.includes(b.kind);
+  return b.kind === "ap" ? f.aps.includes(b.line) : f.general && !f.off.includes(b.kind);
 }
 
 const CORE_BOOKS = ["Pathfinder Player Core", "Pathfinder Player Core 2", "Pathfinder GM Core"];

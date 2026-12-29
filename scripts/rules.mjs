@@ -212,28 +212,62 @@ const PICK_ITEMS = { "skilled-human": 1, "skilled-heritage": 1, "natural-skill":
 const slugOf = ref => ref?.slug ?? null;
 const asList = v => (Array.isArray(v) ? v : v ? [v] : []).filter(x => typeof x === "string");
 
-/** Skill ranks an item's own rules give (ActiveEffectLike on system.skills.<slug>.rank): [{ skill | null, rank, from }]; skill null = choice not made yet; from = lowest level it applies at ("self:level" predicate). */
-function ruleSkills(item) {
+/** A rank by level: a number, a rule selection, or ternary(gte(@actor.level,N),A,B) / match(when(gte(@actor.level,N),A),…) → [{ rank, from }]. */
+function rankSteps(value, item) {
+  const s = String(value ?? "").replace(/\s+/g, "");
+  const sel = /^(?:@item\.|\{item\|)(flags\.[\w.-]+)\}?$/.exec(s);
+  if (sel) return [{ rank: Number(foundry.utils.getProperty(item, sel[1])), from: 1 }];
+  const at = (f, lv) => {
+    let m;
+    if ((m = /^(\d+)$/.exec(f))) return Number(m[1]);
+    if ((m = /^ternary\(gte\(@actor\.level,(\d+)\),(\d+),(.+)\)$/.exec(f))) return lv >= Number(m[1]) ? Number(m[2]) : at(m[3], lv);
+    if (/^match\(/.test(f)) { for (const w of f.matchAll(/when\(gte\(@actor\.level,(\d+)\),(\d+)\)/g)) if (lv >= Number(w[1])) return Number(w[2]); return 0; }
+    return NaN;
+  };
+  const out = [];
+  for (let lv = 1, last = 0; lv <= 20; lv++) {
+    const rank = at(s, lv);
+    if (rank > last) out.push({ rank, from: lv });
+    if (rank >= 0) last = rank;
+  }
+  return out;
+}
+
+const levelOf = p => (Array.isArray(p?.gte) && p.gte[0] === "self:level" ? Number(p.gte[1]) || 1 : 0);
+
+/** The rule's own conditions on the sheet's character, as PF2e tests them. Left out: level (counted by `from`) and the skill's own rank (the rule changes it). */
+function ruleApplies(predicate, item, actor) {
+  const Predicate = game.pf2e?.Predicate;
+  const rest = predicate.filter(p => !levelOf(p) && !(typeof p === "string" && p.startsWith("skill:")));
+  if (!rest.length || !Predicate || !actor?.getRollOptions || /\{(?:item|actor|rule)\|/.test(JSON.stringify(rest))) return true;
+  try { return new Predicate(foundry.utils.deepClone(rest)).test(new Set([...actor.getRollOptions(), ...(item.getRollOptions?.("parent") ?? [])])); } catch (_) { return true; }
+}
+
+/** Skill ranks an item's own rules give (ActiveEffectLike on system.skills.<slug>.rank): [{ skill | null, rank, from }]; skill null = choice not made yet; from = lowest level it applies at ("self:level" predicate, or the level in the rank's formula). */
+function ruleSkills(item, actor = null) {
   const out = [];
   const sel = k => item.flags?.system?.rulesSelections?.[k] ?? item.flags?.pf2e?.rulesSelections?.[k] ?? null;
   for (const r of item.system?.rules ?? []) {
     if (r?.key !== "ActiveEffectLike") continue;
     const m = /^system\.skills\.(.+)\.rank$/.exec(String(r.path ?? ""));
-    const rank = Number(r.value);
-    if (!m || !(rank >= 1)) continue;
+    if (!m) continue;
     let skill = m[1];
     const tpl = /^\{item\|flags\.(?:system|pf2e)\.rulesSelections\.([\w-]+)\}$/.exec(skill);
     if (tpl) skill = sel(tpl[1]);
     else if (/[{}]/.test(skill)) skill = null;
-    let from = 1;
-    for (const p of r.predicate ?? []) if (Array.isArray(p?.gte) && p.gte[0] === "self:level") from = Math.max(from, Number(p.gte[1]) || 1);
-    out.push({ skill: skill && skillSlugs().includes(skill) ? skill : skill ? "other" : null, rank, from });
+    const predicate = Array.isArray(r.predicate) ? r.predicate : [];
+    if (!ruleApplies(predicate, item, actor)) continue;
+    const level = Math.max(1, ...predicate.map(levelOf));
+    for (const step of rankSteps(r.value, item)) {
+      if (!(step.rank >= 1)) continue;
+      out.push({ skill: skill && skillSlugs().includes(skill) ? skill : skill ? "other" : null, rank: step.rank, from: Math.max(level, step.from) });
+    }
   }
   return out;
 }
 
 /**
- * Where each level-1 trained skill comes from, and the free picks left. → { fixed: Map skill → [labels], slots: [{ key, label, n }], ranks: { more, list } (ranks above trained from items' rules, up to `level`) }
+ * Where each level-1 trained skill comes from, and the free picks left. → { fixed: Map skill → [labels], soft: Map skill → [labels] (items giving a rank above trained outright: the training is usually their prerequisite), slots: [{ key, label, n }], ranks: { more, list } (ranks above trained from items' rules, up to `level`) }
  * actor: the sheet's character; level: how far to count.
  */
 export function levelOneSources(plan, idx, { actor = null, level = 1 } = {}) {
@@ -241,6 +275,7 @@ export function levelOneSources(plan, idx, { actor = null, level = 1 } = {}) {
   const add = (s, label) => { if (!s || !skillSlugs().includes(s)) return false; const had = fixed.has(s); if (!had) fixed.set(s, []); fixed.get(s).push(label); return had; };
   const slots = [];
   const slot = (key, label, n) => { if (n > 0) slots.push({ key, label, n }); };
+  const soft = new Map();
   const cls = entryOf(idx, plan.class);
   const cls2 = secondClass(plan, idx);
   const bg = entryOf(idx, plan.background);
@@ -274,12 +309,13 @@ export function levelOneSources(plan, idx, { actor = null, level = 1 } = {}) {
     for (const item of actor.items ?? []) {
       const lv = Number(item.system?.level?.value ?? 0) || 0;
       if (item.type === "feat" && lv > level) continue;
-      for (const r of ruleSkills(item)) {
+      for (const r of ruleSkills(item, actor)) {
         if (r.from > level || r.skill === "other") continue;
         coveredItems.add(item.slug ?? item.system?.slug);
         if (r.skill === null) { if (r.from <= 1 && r.rank === 1) slot("choice", t("SkillSrc.Open", { name: item.name }), 1); continue; }
-        // a training (an expert rank some levels later is counted as a rank above it, not a second training)
-        if ((r.rank === 1 || r.from <= 1) && add(r.skill, item.name) && r.from <= 1 && r.rank === 1) overlap++;
+        // a training; a rank above trained given outright only may be one (soft), and one some levels later never is
+        if (r.rank === 1) { if (add(r.skill, item.name) && r.from <= 1) overlap++; }
+        else if (r.from <= 1) soft.set(r.skill, [...(soft.get(r.skill) ?? []), item.name]);
         if (r.rank >= 2) { ranks.more += r.rank - 1; ranks.list.push({ skill: r.skill, rank: r.rank, name: item.name }); }
       }
     }
@@ -307,7 +343,8 @@ export function levelOneSources(plan, idx, { actor = null, level = 1 } = {}) {
   // the class's own extra trainings first, then Intelligence, overlaps, the deity, heritage and feat choices
   const ORDER = ["class", "int", "overlap", "deity", "choice"];
   slots.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
-  return { fixed, slots, ranks, lores: bg?.trained?.lore ?? [] };
+  for (const s of fixed.keys()) soft.delete(s);
+  return { fixed, soft, slots, ranks, lores: bg?.trained?.lore ?? [] };
 }
 
 /** The sheet's attributes are typed in by hand (PF2e's "manual entry"): there are no boosts to count from. */
@@ -321,7 +358,7 @@ export function skillAudit(plan, idx, actor = null, opts = {}) {
   const live = sheet && actor ? Object.fromEntries(skillSlugs().map(s => [s, Number(actor.skills?.[s]?.rank ?? actor.system?.skills?.[s]?.rank ?? 0) || 0])) : null;
   const ranks = opts.ranks ?? (sheet ? live ?? plan.sheet.ranks ?? {} : skillRanks(plan, 1, idx));
   const res = auditSkills({
-    level, slugs: skillSlugs(), ranks, fixed: src.fixed, slots: src.slots,
+    level, slugs: skillSlugs(), ranks, fixed: src.fixed, soft: src.soft, slots: src.slots,
     intLevels: sheet && !manualAttributes(actor) ? intBonusLevels(plan, idx) : [],
     increaseLevels: sheet ? planProgression(plan, idx).skillIncrease : [],
     more: src.ranks,

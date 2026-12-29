@@ -1,6 +1,6 @@
 /*
  * The skill audit's maths: plain data in and out (testable in node); rules.mjs gathers the data.
- * trainings need = automatic + level-1 free picks + one per Int rise ≤ L, have = trained on the sheet; increases need = class increases at 2..L + item ranks above trained, have = rank points above trained.
+ * trainings need = automatic + level-1 free picks + one per Int rise ≤ L (+ one per skill an item raised outright with no free pick left for it), have = trained on the sheet; increases need = class increases at 2..L + item ranks above trained, have = rank points above trained.
  * Recorded outside-build ranks (extraSkills) come off "have" first.
  */
 
@@ -13,12 +13,13 @@ const rankOf = v => Math.max(0, Math.min(4, Math.trunc(Number(v)) || 0));
 const asMap = v => (v instanceof Map ? v : new Map(Array.isArray(v) ? v : Object.entries(v ?? {})));
 
 /**
- * input { level, slugs, ranks, fixed: Map slug → [labels], slots: [{ key, label, n }], intLevels, increaseLevels, more: { list, n? } (n given: used as is; else counted from the list), extras: [{ skill, from, to }], labels }
+ * input { level, slugs, ranks, fixed: Map slug → [labels], soft: Map slug → [labels] (items giving a rank above trained outright), slots: [{ key, label, n }], intLevels, increaseLevels, more: { list, n? } (n given: used as is; else counted from the list), extras: [{ skill, from, to }], labels }
  * output { level, rows, train, inc, sources, open, lacking, unknown, over, excess, need, have, points }; rows[slug] { rank, sources, unknown, outside, records, surplus, over, fix }
  */
-export function auditSkills({ level = 1, slugs = [], ranks = {}, fixed = [], slots = [], intLevels = [], increaseLevels = [], more = null, extras = [], labels = {} } = {}) {
+export function auditSkills({ level = 1, slugs = [], ranks = {}, fixed = [], soft = [], slots = [], intLevels = [], increaseLevels = [], more = null, extras = [], labels = {} } = {}) {
   const L = Math.max(1, Math.trunc(Number(level)) || 1);
   const fixedMap = asMap(fixed);
+  const softMap = asMap(soft);
   const intLabel = labels.int ?? (lv => `Int (Lv ${lv})`);
   const ints = [...new Set(intLevels.map(Number))].filter(lv => lv > 1 && lv <= L).sort((a, b) => a - b);
   const incs = [...new Set(increaseLevels.map(Number))].filter(lv => lv > 1 && lv <= L);
@@ -59,15 +60,27 @@ export function auditSkills({ level = 1, slugs = [], ranks = {}, fixed = [], slo
     if (fixedMap.has(s)) row.sources = [...fixedMap.get(s)];
     if (!row.trained) continue;
     if (fixedMap.has(s)) { tally(row.sources[0]); continue; }
+    if (softMap.has(s)) continue;
     const slot = free.find(x => x.left > 0);
     if (slot) { slot.left--; row.sources = [slot.label]; continue; }
     row.unknown = true;
     row.fix = { from: 0, to: row.rank };
     unknown.push(s);
   }
+  // a rank above trained given outright: its training is a free pick (the item's prerequisite) while one is left, else the item's own
+  let softUsed = 0;
+  for (const [s, names] of softMap) {
+    const row = rows[s];
+    if (!row?.trained || fixedMap.has(s)) continue;
+    const slot = free.find(x => x.left > 0);
+    if (slot) { slot.left--; row.sources = [slot.label]; continue; }
+    softUsed++;
+    row.sources = [...names];
+    tally(names[0]);
+  }
   const lacking = [...fixedMap.keys()].filter(s => slugs.includes(s) && (rows[s]?.rank ?? 0) < 1);
   const open = free.filter(x => x.left > 0).map(x => ({ key: x.key, label: x.label, n: x.left }));
-  const trainNeed = fixedMap.size + free.reduce((n, x) => n + x.n, 0);
+  const trainNeed = fixedMap.size + free.reduce((n, x) => n + x.n, 0) + softUsed;
   const trainHave = slugs.filter(s => rows[s].trained).length;
 
   // Increases: the class's levels so far plus items' higher ranks, against rank points above trained.

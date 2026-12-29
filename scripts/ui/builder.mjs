@@ -396,20 +396,21 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       ${flaws ? `<select data-a="f-flaw">${flaw}</select>` : ""}</div>`;
   }
 
-  /** Backgrounds by book: chips for the kinds, a list for the Adventure Paths (all, none or one). Kept on this computer. */
+  /** Lists by book: "general" with chips for its kinds, and each adventure on its own. Kept on this computer. */
   get books() {
-    const f = bookFilter(setting("books", null));
-    // one Adventure Path picked in another world whose packs don't have it: all
-    if (!["all", "none"].includes(f.ap) && !apLines(this.bookEntries).some(([l]) => l === f.ap)) f.ap = "all";
-    return f;
+    return bookFilter(setting("books", null));
   }
 
   get bookEntries() {
-    return [...(this.idx?.background ?? []), ...(this.idx?.feat ?? [])];
+    const pk = this.ui.picker, s = this.ui.step;
+    if (pk) return pk.kind ? [] : featsForSlot(this.idx, this.plan, pk, { tab: this.ui.tab });
+    if (s === "ancestry" && this.ui.sub === "heritage") return this.heritagesFor(this.plan);
+    return this.idx?.[s] ?? [];
   }
 
   get traitSel() {
-    return this.ui.trait?.id === this.ui.picker?.id ? this.ui.trait.v : "";
+    const tr = this.ui.trait, pk = this.ui.picker;
+    return tr && pk && tr.id === pk.id ? tr.v : "";
   }
 
   traitFilterHtml(on) {
@@ -421,12 +422,13 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
   }
 
   bookFilterHtml() {
-    const f = this.books, on = k => !f.off.includes(k);
-    const chips = BOOK_KINDS.map(k => `<label class="chip ${on(k) ? "on" : ""}"><input type="checkbox" data-a="f-book" data-k="${k}" ${on(k) ? "checked" : ""}> ${t(`List.Book.${k}`)}</label>`).join("");
-    const opt = (v, l) => `<option value="${esc(v)}" ${f.ap === v ? "selected" : ""}>${esc(l)}</option>`;
-    const one = apLines(this.bookEntries).map(([l, n]) => opt(l, `${l} (${n})`)).join("");
-    return `<div class="opts books"><span class="lbl" data-tooltip="${esc(t("List.BooksHint"))}">${t("List.Books")}</span>${chips}
-      <select data-a="f-ap">${opt("all", t("List.Ap.all"))}${opt("none", t("List.Ap.none"))}${one ? `<optgroup label="${esc(t("List.Ap.one"))}">${one}</optgroup>` : ""}</select></div>`;
+    const f = this.books, lines = apLines(this.bookEntries), n = lines.filter(([l]) => f.aps.includes(l)).length;
+    const chip = (a, k, on, label, off = false) => `<label class="chip ${on && !off ? "on" : ""}"><input type="checkbox" data-a="${a}" data-k="${esc(k)}" ${on ? "checked" : ""} ${off ? "disabled" : ""}> ${label}</label>`;
+    const kinds = BOOK_KINDS.map(k => chip("f-book", k, !f.off.includes(k), t(`List.Book.${k}`), !f.general)).join("");
+    const ap = lines.length ? `<button type="button" class="chip ${n ? "on" : ""}" data-a="f-apopen">${t("List.Ap.Toggle", { on: n, n: lines.length })} <i class="fa-solid fa-chevron-${this.ui.apOpen ? "up" : "down"}"></i></button>` : "";
+    const panel = lines.length && this.ui.apOpen ? `<div class="opts aps"><button type="button" class="chip all" data-a="f-apall" data-v="1">${t("List.Ap.AllOn")}</button><button type="button" class="chip all" data-a="f-apall">${t("List.Ap.AllOff")}</button>
+      ${lines.map(([l, c]) => chip("f-apl", l, f.aps.includes(l), `${esc(l)} <small>${c}</small>`)).join("")}</div>` : "";
+    return `<div class="opts books"><span class="lbl" data-tooltip="${esc(t("List.BooksHint"))}">${t("List.Books")}</span>${chip("f-general", "", f.general, t("List.General"))}${kinds}${ap}</div>${panel}`;
   }
 
   filterBarHtml({ tabs = null, prereq = false, attrs = false, books = false } = {}) {
@@ -440,7 +442,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
           <span class="legend" data-tooltip="${esc(t("List.LegendHint"))}"><b class="ok">✔</b> ${t("List.LegendOk")} <b class="no">✖</b> ${t("List.LegendNo")} <b class="unk">?</b> ${t("List.LegendUnknown")}</span>` : ""}
         <label class="rpb-check ${hideLegacy ? "locked" : ""}" ${hideLegacy ? `data-tooltip="${esc(t("List.LegacyDisabled"))}"` : ""}><input type="checkbox" data-a="f-legacy" ${this.ui.legacy && !hideLegacy ? "checked" : ""} ${hideLegacy ? "disabled" : ""}><span>${t("List.Legacy")}</span></label>
         ${rar}${this.traitFilterHtml(prereq)}
-      </div>${attrs ? this.attrFilterHtml(this.ui.step !== "background") : ""}${books ? this.bookFilterHtml() : ""}</div>`;
+      </div>${attrs ? this.attrFilterHtml(this.ui.step !== "background") : ""}${books ? `<div class="rpb-books">${this.bookFilterHtml()}</div>` : ""}</div>`;
   }
 
   filtered(list, { books = this.ui.picker?.kind === "choice" ? null : this.books } = {}) {
@@ -493,7 +495,13 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
 
   async setBooks(f) {
     await game.settings.set(MID, "books", bookFilter(f));
+    this.refreshBooks();
     this.refreshList();
+  }
+
+  refreshBooks() {
+    const el = this.element?.querySelector(".rpb-books");
+    if (el) el.innerHTML = this.bookFilterHtml();
   }
 
   /** Re-draw only the list (typing in the search box keeps its focus). */
@@ -1697,7 +1705,7 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
     const el = ev.target.closest("[data-a]");
     if (!el || el.disabled) return;
     const a = el.dataset.a;
-    if (["search", "f-met", "f-legacy", "f-rarity", "f-boost", "f-flaw", "f-book", "f-ap", "f-trait", "anc-alt", "ring", "plan-name", "char-name", "notes", "increase", "extra", "choice", "preview-level", "for-user", "f-alltrad", "cast-tradition", "cast-mode", "cast-attr"].includes(a)) return;
+    if (["search", "f-met", "f-legacy", "f-rarity", "f-boost", "f-flaw", "f-book", "f-general", "f-apl", "f-trait", "anc-alt", "ring", "plan-name", "char-name", "notes", "increase", "extra", "choice", "preview-level", "for-user", "f-alltrad", "cast-tradition", "cast-mode", "cast-attr"].includes(a)) return;
     ev.preventDefault();
     switch (a) {
       case "step":
@@ -1785,6 +1793,12 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
         this.ui.detail = null;
         this._sameView = false;
         return this.render();
+      case "f-apopen": this.ui.apOpen = !this.ui.apOpen; return this.refreshBooks();
+      case "f-apall": {
+        const f = this.books, here = apLines(this.bookEntries).map(([l]) => l);
+        f.aps = el.dataset.v ? [...new Set([...f.aps, ...here])] : f.aps.filter(l => !here.includes(l));
+        return this.setBooks(f);
+      }
       case "tab":
         this.ui.tab = el.dataset.tab;
         this.ui.limit = 200;
@@ -1896,10 +1910,14 @@ export class BuilderApp extends foundry.applications.api.ApplicationV2 {
       case "f-book": {
         const f = this.books;
         f.off = el.checked ? f.off.filter(k => k !== el.dataset.k) : [...new Set([...f.off, el.dataset.k])];
-        el.closest(".chip")?.classList.toggle("on", el.checked);
         return this.setBooks(f);
       }
-      case "f-ap": return this.setBooks({ ...this.books, ap: el.value });
+      case "f-general": return this.setBooks({ ...this.books, general: el.checked });
+      case "f-apl": {
+        const f = this.books;
+        f.aps = el.checked ? [...new Set([...f.aps, el.dataset.k])] : f.aps.filter(l => l !== el.dataset.k);
+        return this.setBooks(f);
+      }
       case "f-trait": this.ui.trait = { id: this.ui.picker?.id, v: el.value }; return this.refreshList();
       case "f-rarity":
         if (el.checked) this.ui.rarity.add(el.dataset.r); else this.ui.rarity.delete(el.dataset.r);

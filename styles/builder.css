@@ -298,6 +298,14 @@
 .rpb-filter .opts .chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid var(--line2); color: var(--muted); }
 .rpb-filter .opts .chip.on { border-color: var(--acc); background: var(--acc-soft); color: var(--acc-tx); }
 .rpb-filter .opts .chip input { display: none; }
+.rpb-books { display: contents; }
+.rpb-app .rpb-filter .opts button.chip { box-sizing: border-box; flex: 0 0 auto; gap: 6px; width: auto; height: 26px; min-height: 0; margin: 0; background: none; box-shadow: none; font: inherit; line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap; cursor: pointer; }
+.rpb-app .rpb-filter .opts button.chip.on { background: var(--acc-soft); }
+.rpb-app .rpb-filter .opts button.chip:hover { color: var(--text); }
+.rpb-filter .opts .chip.all { border-style: dashed; }
+.rpb-filter .opts .chip:has(input:disabled) { border-style: dashed; color: var(--dim); cursor: default; }
+.rpb-filter .opts .chip small { color: var(--dim); font-size: var(--font-size-12, 12px); }
+.rpb-app .rpb-filter .opts.aps { gap: 6px; max-height: 9.5em; overflow-y: auto; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--rad); }
 .rpb-filter .legend { display: inline-flex; gap: 4px; align-items: center; margin-left: auto; color: var(--dim); cursor: help; }
 .rpb-filter .legend .ok { color: var(--ok); } .rpb-filter .legend .no { color: var(--no); } .rpb-filter .legend .unk { color: var(--unk); margin-left: 4px; }
 .rpb-filter .opts:is(.attrs, .books) .lbl { color: var(--muted); margin-right: 2px; }
